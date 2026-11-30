@@ -75,6 +75,7 @@ function Row({ f, job }: { f: SavedFlight; job: FlightJob | null }) {
   // A saved plan whose time has passed is briefed for a time you choose.
   const [local, setLocal] = useState(() => toLocalInput(nextHalfHour()))
   const chosenMs = new Date(local).getTime()
+  const [picking, setPicking] = useState(false)
   const working = job != null && isOpen(job)
   const failed = job?.status === 'error' ? job.error : null
   return (
@@ -113,20 +114,44 @@ function Row({ f, job }: { f: SavedFlight; job: FlightJob | null }) {
             <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />
             {job.status === 'running' ? (f.brief ? 'Refreshing…' : 'Analyzing…') : 'Waiting for Claude…'}
           </span>
+        ) : picking ? (
+          // The saved time has passed, so ask which departure time to brief before sending.
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-slate-500">
+              <span>Brief for</span>
+              <input
+                type="datetime-local"
+                autoFocus
+                value={local}
+                onChange={(e) => setLocal(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 shadow-sm"
+              />
+            </label>
+            <Go>{f.brief ? 'Refresh' : 'Analyze'}</Go>
+            <button type="button" onClick={() => setPicking(false)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-100">
+              Cancel
+            </button>
+          </div>
         ) : (
           <>
-            {!future && (
-              <label className="flex items-center gap-2 text-xs text-slate-500" title="This flight's saved time has passed, so pick the departure time to brief it for.">
-                <span>Brief for</span>
-                <input type="datetime-local" value={local} onChange={(e) => setLocal(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 shadow-sm" />
-              </label>
-            )}
             {f.brief && (
               <Link href={`/brief/${f.brief.id}`} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700">
                 Open
               </Link>
             )}
-            <Go quiet={Boolean(f.brief)}>{f.brief ? 'Refresh' : 'Analyze'}</Go>
+            {future ? (
+              <Go quiet={Boolean(f.brief)}>{f.brief ? 'Refresh' : 'Analyze'}</Go>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPicking(true)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-semibold shadow-sm ${
+                  f.brief ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : 'bg-sky-600 text-white hover:bg-sky-700'
+                }`}
+              >
+                {f.brief ? 'Refresh' : 'Analyze'}
+              </button>
+            )}
           </>
         )}
       </form>
