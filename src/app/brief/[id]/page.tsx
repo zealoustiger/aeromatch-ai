@@ -18,6 +18,7 @@ import LocalTime from '@/components/brief/LocalTime'
 import BriefTabs, { RiskLink, type BriefTab } from '@/components/brief/BriefTabs'
 import RouteMap from '@/components/brief/RouteMap'
 import SurfaceChart from '@/components/brief/SurfaceChart'
+import RefreshBrief from '@/components/brief/RefreshBrief'
 import BriefAssistant, { AskAboutButton, AskClaudeButton } from '@/components/brief/BriefAssistant'
 import { deleteBrief } from '../actions'
 
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-type Row = { id: string; created_at: string; source: 'foreflight' | 'awc'; aircraft_id: string | null; data: BriefData; analysis: Analysis | null }
+type Row = { id: string; created_at: string; source: 'foreflight' | 'awc'; aircraft_id: string | null; plan_id: string | null; data: BriefData; analysis: Analysis | null }
 
 const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'
 const h2 = 'text-base font-semibold text-slate-900'
@@ -150,13 +151,20 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
 
   // RLS scopes this to the owner: someone else's id simply returns no row.
-  const { data: row } = await ctx.supabase.from('flight_briefs').select('id, created_at, source, aircraft_id, data, analysis').eq('id', id).maybeSingle()
+  const { data: row } = await ctx.supabase.from('flight_briefs').select('id, created_at, source, aircraft_id, plan_id, data, analysis').eq('id', id).maybeSingle()
   if (!row) notFound()
   const brief = row as Row
   const [{ data: chatMessages }, { data: chatJobs }] = await Promise.all([
     ctx.supabase.from('flight_chat_messages').select('id, role, content, created_at').eq('brief_id', id).order('created_at'),
     ctx.supabase.from('flight_jobs').select('id, status, error, created_at').eq('brief_id', id).eq('kind', 'chat').order('created_at', { ascending: false }).limit(1),
   ])
+  // A brief that belongs to a saved ForeFlight flight can be refreshed in place.
+  const [{ data: plan }, { data: planJobs }] = brief.plan_id
+    ? await Promise.all([
+        ctx.supabase.from('flight_plans').select('id, etd').eq('id', brief.plan_id).maybeSingle(),
+        ctx.supabase.from('flight_jobs').select('id, kind, status, payload, error, created_at').eq('kind', 'brief').eq('payload->>plan_id', brief.plan_id).order('created_at', { ascending: false }).limit(1),
+      ])
+    : [{ data: null }, { data: null }]
   const d = brief.data
   const aircraft = ctx.aircraft.find((a) => a.id === brief.aircraft_id) ?? null
   const caps = aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)
@@ -546,7 +554,18 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
         <Link href="/brief" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 hover:underline">
           <ArrowLeft className="h-4 w-4" /> All briefs
         </Link>
-        <AskClaudeButton />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {plan && (
+            <RefreshBrief
+              planId={plan.id}
+              briefId={brief.id}
+              planEtdMs={plan.etd ? Date.parse(plan.etd) : null}
+              briefEtdMs={d.etdMs}
+              initialJob={(planJobs?.[0] ?? null) as React.ComponentProps<typeof RefreshBrief>['initialJob']}
+            />
+          )}
+          <AskClaudeButton />
+        </div>
       </div>
 
       <header className="mt-3 flex flex-wrap items-end justify-between gap-3">

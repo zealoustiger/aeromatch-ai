@@ -149,11 +149,14 @@ export async function queueFlightBrief(fd: FormData) {
   const planId = str(fd, 'planId')
   const { data: plan } = await ctx.supabase.from('flight_plans').select('*').eq('id', planId).maybeSingle()
   if (!plan) redirect('/brief?error=' + encodeURIComponent('That flight is no longer in the list. Refresh from ForeFlight.'))
+  // Started from a brief page: go back there, where the progress shows.
+  const returnTo = str(fd, 'returnTo')
+  const back = /^[0-9a-f-]{36}$/i.test(returnTo) ? `/brief/${returnTo}` : '/brief'
   const etd = str(fd, 'etd')
   const etdMs = etd ? Date.parse(etd) : NaN
   // One brief per flight: a second click while Claude is working would only queue the same work twice.
   const { data: open } = await ctx.supabase.from('flight_jobs').select('id').eq('kind', 'brief').in('status', ['queued', 'running']).eq('payload->>plan_id', plan.id).limit(1)
-  if (open?.length) redirect('/brief')
+  if (open?.length) redirect(back)
   await ctx.supabase.from('flight_jobs').insert({
     user_id: ctx.user.id,
     kind: 'brief',
@@ -173,7 +176,7 @@ export async function queueFlightBrief(fd: FormData) {
     },
   })
   revalidatePath('/brief')
-  redirect('/brief')
+  redirect(back)
 }
 
 export async function queueFlightSync() {

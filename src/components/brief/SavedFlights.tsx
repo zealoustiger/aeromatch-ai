@@ -44,15 +44,13 @@ const isOpen = (j: FlightJob) => j.status === 'queued' || j.status === 'running'
 
 const subscribeNever = () => () => {}
 
-function Go({ children, quiet }: { children: string; quiet?: boolean }) {
+function Go({ children }: { children: string }) {
   const { pending } = useFormStatus()
   return (
     <button
       type="submit"
       disabled={pending}
-      className={`rounded-lg px-3 py-1.5 text-sm font-semibold shadow-sm disabled:cursor-wait disabled:opacity-60 ${
-        quiet ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : 'bg-sky-600 text-white hover:bg-sky-700'
-      }`}
+      className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:cursor-wait disabled:opacity-60"
     >
       {pending ? 'Sending…' : children}
     </button>
@@ -127,32 +125,22 @@ function Row({ f, job }: { f: SavedFlight; job: FlightJob | null }) {
                 className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 shadow-sm"
               />
             </label>
-            <Go>{f.brief ? 'Refresh' : 'Analyze'}</Go>
+            <Go>Analyze</Go>
             <button type="button" onClick={() => setPicking(false)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-100">
               Cancel
             </button>
           </div>
+        ) : f.brief ? (
+          // Refreshing happens on the brief's own page.
+          <Link href={`/brief/${f.brief.id}`} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700">
+            Open
+          </Link>
+        ) : future ? (
+          <Go>Analyze</Go>
         ) : (
-          <>
-            {f.brief && (
-              <Link href={`/brief/${f.brief.id}`} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700">
-                Open
-              </Link>
-            )}
-            {future ? (
-              <Go quiet={Boolean(f.brief)}>{f.brief ? 'Refresh' : 'Analyze'}</Go>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPicking(true)}
-                className={`rounded-lg px-3 py-1.5 text-sm font-semibold shadow-sm ${
-                  f.brief ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : 'bg-sky-600 text-white hover:bg-sky-700'
-                }`}
-              >
-                {f.brief ? 'Refresh' : 'Analyze'}
-              </button>
-            )}
-          </>
+          <button type="button" onClick={() => setPicking(true)} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700">
+            Analyze
+          </button>
         )}
       </form>
     </li>
@@ -161,7 +149,7 @@ function Row({ f, job }: { f: SavedFlight; job: FlightJob | null }) {
 
 /**
  * The pilot's saved ForeFlight flights. Each flight has one brief: Analyze
- * creates it, Refresh re-runs it in place. Work is done by Claude, so a row
+ * creates it, and Refresh on the brief's own page re-runs it in place. Work is done by Claude, so a row
  * shows its own progress and the list polls until nothing is pending.
  */
 export default function SavedFlights({ flights, syncedMs, initialJobs }: { flights: SavedFlight[]; syncedMs: number | null; initialJobs: FlightJob[] }) {
@@ -233,7 +221,7 @@ export default function SavedFlights({ flights, syncedMs, initialJobs }: { fligh
           )}
         </div>
         <p className="mt-1 text-sm text-slate-500">
-          Each flight has one brief. Analyze it once, then refresh it when the weather moves.
+          Each flight has one brief. Analyze it once, then open it to refresh it when the weather moves.
           {mounted && syncedMs ? ` List updated ${when(syncedMs)}.` : ''}
         </p>
       </div>
