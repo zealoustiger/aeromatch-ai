@@ -151,10 +151,14 @@ export async function queueFlightBrief(fd: FormData) {
   if (!plan) redirect('/brief?error=' + encodeURIComponent('That flight is no longer in the list. Refresh from ForeFlight.'))
   const etd = str(fd, 'etd')
   const etdMs = etd ? Date.parse(etd) : NaN
+  // One brief per flight: a second click while Claude is working would only queue the same work twice.
+  const { data: open } = await ctx.supabase.from('flight_jobs').select('id').eq('kind', 'brief').in('status', ['queued', 'running']).eq('payload->>plan_id', plan.id).limit(1)
+  if (open?.length) redirect('/brief')
   await ctx.supabase.from('flight_jobs').insert({
     user_id: ctx.user.id,
     kind: 'brief',
     payload: {
+      plan_id: plan.id,
       foreflight_plan_id: plan.foreflight_plan_id,
       from: plan.dep,
       to: plan.dest,
@@ -169,7 +173,7 @@ export async function queueFlightBrief(fd: FormData) {
     },
   })
   revalidatePath('/brief')
-  redirect('/brief?queued=1')
+  redirect('/brief')
 }
 
 export async function queueFlightSync() {
@@ -178,7 +182,7 @@ export async function queueFlightSync() {
   const { data: pending } = await ctx.supabase.from('flight_jobs').select('id').eq('kind', 'sync_flights').in('status', ['queued', 'running']).limit(1)
   if (!pending?.length) await ctx.supabase.from('flight_jobs').insert({ user_id: ctx.user.id, kind: 'sync_flights', payload: {} })
   revalidatePath('/brief')
-  redirect('/brief?queued=1')
+  redirect('/brief')
 }
 
 /** Ask Claude a question about a brief. Returns the queued job id, or an error string. */

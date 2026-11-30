@@ -1,6 +1,8 @@
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useFormStatus } from 'react-dom'
 import { queueFlightBrief, queueFlightSync } from '@/app/brief/actions'
 
@@ -13,6 +15,17 @@ export type SavedFlight = {
   cruiseAltFt: number | null
   etdMs: number | null
   tail: string | null
+  /** This flight's one brief, once it has been analysed. */
+  brief: { id: string; verdictLabel: string; chip: string; headline: string; pulledMs: number; etdMs: number } | null
+}
+
+export type FlightJob = {
+  id: string
+  kind: 'brief' | 'sync_flights'
+  status: 'queued' | 'running' | 'done' | 'error'
+  payload: { plan_id?: string }
+  error: string | null
+  created_at: string
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -25,32 +38,42 @@ const nextHalfHour = () => {
   d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0)
   return d.getTime()
 }
+const when = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const isOpen = (j: FlightJob) => j.status === 'queued' || j.status === 'running'
 
 const subscribeNever = () => () => {}
 
-function Go({ children }: { children: string }) {
+function Go({ children, quiet }: { children: string; quiet?: boolean }) {
   const { pending } = useFormStatus()
   return (
-    <button type="submit" disabled={pending} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:cursor-wait disabled:bg-sky-400">
+    <button
+      type="submit"
+      disabled={pending}
+      className={`rounded-lg px-3 py-1.5 text-sm font-semibold shadow-sm disabled:cursor-wait disabled:opacity-60 ${
+        quiet ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : 'bg-sky-600 text-white hover:bg-sky-700'
+      }`}
+    >
       {pending ? 'Sending…' : children}
     </button>
   )
 }
 
-function Row({ f }: { f: SavedFlight }) {
+function Row({ f, job }: { f: SavedFlight; job: FlightJob | null }) {
   // "Now" is fixed at mount so render stays pure.
   const [now] = useState(() => Date.now())
   const future = f.etdMs != null && f.etdMs > now
-  // A saved plan whose time has passed is re-briefed for a time you choose.
-  const [local, setLocal] = useState(() => toLocalInput(f.etdMs != null && f.etdMs > Date.now() ? f.etdMs : nextHalfHour()))
+  // A saved plan whose time has passed is briefed for a time you choose.
+  const [local, setLocal] = useState(() => toLocalInput(nextHalfHour()))
   const chosenMs = new Date(local).getTime()
-  const changed = !future || Math.abs(chosenMs - (f.etdMs as number)) > 60000
+  const working = job != null && isOpen(job)
+  const failed = job?.status === 'error' ? job.error : null
   return (
     <li className="py-3">
       <form action={queueFlightBrief} className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <input type="hidden" name="planId" value={f.id} />
-        <input type="hidden" name="etd" value={changed && Number.isFinite(chosenMs) ? new Date(chosenMs).toISOString() : ''} />
-        <div className="min-w-0 flex-1">
+        {/* Empty = brief the plan as saved in ForeFlight. */}
+        <input type="hidden" name="etd" value={!future && Number.isFinite(chosenMs) ? new Date(chosenMs).toISOString() : ''} />
+        <div className="min-w-0 flex-1 basis-64">
           <div className="font-semibold text-slate-900">
             {f.dep} → {f.dest}
             <span className="ml-2 text-sm font-normal text-slate-500">
@@ -58,51 +81,143 @@ function Row({ f }: { f: SavedFlight }) {
             </span>
           </div>
           <div className="truncate text-xs text-slate-500">
-            {f.route ? `via ${f.route} · ` : ''}
-            {f.etdMs == null
-              ? 'no saved time'
-              : `${future ? 'departs' : 'was'} ${new Date(f.etdMs).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}
+            {f.etdMs == null ? 'no saved time' : `${future ? 'departs' : 'was'} ${when(f.etdMs)}`}
+            {f.route ? ` · via ${f.route}` : ''}
           </div>
+          {f.brief && (
+            <Link href={`/brief/${f.brief.id}`} className="group mt-1.5 flex items-center gap-2 text-sm">
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${f.brief.chip}`}>{f.brief.verdictLabel}</span>
+              <span className="truncate text-slate-700 group-hover:text-sky-700 group-hover:underline">{f.brief.headline}</span>
+            </Link>
+          )}
+          {f.brief && (
+            <div className="mt-0.5 text-xs text-slate-400">
+              Analyzed {when(f.brief.pulledMs)}
+              {Math.abs(f.brief.etdMs - (f.etdMs ?? f.brief.etdMs)) > 60000 ? ` for a ${when(f.brief.etdMs)} departure` : ''}
+            </div>
+          )}
+          {failed && <div className="mt-1 text-xs text-red-700">Last attempt failed: {failed}</div>}
         </div>
-        <label className="text-xs text-slate-500">
-          <span className="sr-only">Departure time to brief</span>
-          <input type="datetime-local" value={local} onChange={(e) => setLocal(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 shadow-sm" />
-        </label>
-        <Go>Analyze</Go>
+        {working ? (
+          <span className="inline-flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-800">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />
+            {job.status === 'running' ? (f.brief ? 'Refreshing…' : 'Analyzing…') : 'Waiting for Claude…'}
+          </span>
+        ) : (
+          <>
+            {!future && (
+              <label className="text-xs text-slate-500">
+                <span className="sr-only">Departure time to brief</span>
+                <input type="datetime-local" value={local} onChange={(e) => setLocal(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 shadow-sm" />
+              </label>
+            )}
+            {f.brief && (
+              <Link href={`/brief/${f.brief.id}`} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700">
+                Open
+              </Link>
+            )}
+            <Go quiet={Boolean(f.brief)}>{f.brief ? 'Refresh' : 'Analyze'}</Go>
+          </>
+        )}
       </form>
     </li>
   )
 }
 
-export default function SavedFlights({ flights, syncedMs }: { flights: SavedFlight[]; syncedMs: number | null }) {
+/**
+ * The pilot's saved ForeFlight flights. Each flight has one brief: Analyze
+ * creates it, Refresh re-runs it in place. Work is done by Claude, so a row
+ * shows its own progress and the list polls until nothing is pending.
+ */
+export default function SavedFlights({ flights, syncedMs, initialJobs }: { flights: SavedFlight[]; syncedMs: number | null; initialJobs: FlightJob[] }) {
   const [showAll, setShowAll] = useState(false)
+  const [polled, setPolled] = useState<{ jobs: FlightJob[]; now: number } | null>(null)
+  const router = useRouter()
   // Times are shown and edited in the browser's timezone, which the server
   // can't know, so the rows render only after hydration.
   const mounted = useSyncExternalStore(subscribeNever, () => true, () => false)
-  const shown = !mounted ? [] : showAll ? flights : flights.slice(0, 6)
+
+  // Fresh server data (after a refresh) wins over an older poll.
+  const [seen, setSeen] = useState(initialJobs)
+  if (seen !== initialJobs) {
+    setSeen(initialJobs)
+    setPolled(null)
+  }
+  const jobs = polled?.jobs ?? initialJobs
+  const open = jobs.some(isOpen)
+  const wasOpen = useRef(open)
+
+  useEffect(() => {
+    if (!open) return
+    let stop = false
+    const tick = async () => {
+      try {
+        const res = await fetch('/api/brief/status', { cache: 'no-store' })
+        if (res.ok && !stop) setPolled({ jobs: (await res.json()).jobs, now: Date.now() })
+      } catch {
+        /* transient; try again next tick */
+      }
+    }
+    const t = setInterval(tick, 4000)
+    return () => {
+      stop = true
+      clearInterval(t)
+    }
+  }, [open])
+  // Something finished: pull the new brief or the refreshed list from the server.
+  useEffect(() => {
+    if (wasOpen.current && !open) router.refresh()
+    wasOpen.current = open
+  }, [open, router])
+
+  // Newest job per flight (jobs arrive newest first).
+  const jobFor = (planId: string) => jobs.find((j) => j.kind === 'brief' && j.payload.plan_id === planId) ?? null
+  const sync = jobs.find((j) => j.kind === 'sync_flights') ?? null
+  const waiting = jobs.filter((j) => j.status === 'queued')
+  const waitMin = waiting.length && polled ? Math.round((polled.now - Math.min(...waiting.map((j) => Date.parse(j.created_at)))) / 60000) : 0
+
+  // Flights with a brief or work in progress stay visible above the fold.
+  const active = flights.filter((f) => f.brief || jobFor(f.id))
+  const rest = flights.filter((f) => !active.includes(f))
+  const ordered = [...active, ...rest]
+  const shown = !mounted ? [] : showAll ? ordered : ordered.slice(0, Math.max(6, active.length))
+
   return (
     <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">Your ForeFlight flights</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Pick a saved flight and Claude briefs it from ForeFlight with your route, aircraft and fuel plan.
-            {mounted && syncedMs ? ` List refreshed ${new Date(syncedMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ''}
+            Each flight has one brief. Analyze it once, then refresh it when the weather moves.
+            {mounted && syncedMs ? ` List updated ${when(syncedMs)}.` : ''}
           </p>
         </div>
-        <form action={queueFlightSync}>
-          <button type="submit" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
-            Refresh from ForeFlight
-          </button>
-        </form>
+        {sync && isOpen(sync) ? (
+          <span className="inline-flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-800">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" /> Updating list…
+          </span>
+        ) : (
+          <form action={queueFlightSync}>
+            <button type="submit" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
+              Update list from ForeFlight
+            </button>
+          </form>
+        )}
       </div>
+      {sync?.status === 'error' && <p className="mt-2 text-sm text-red-700">Could not update the list: {sync.error}</p>}
+      {waiting.length > 0 && waitMin >= 1 && (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Waiting {waitMin} min. Nothing is picking up the work. Start the bridge on your Mac (<code className="text-[13px]">node scripts/flight-bridge.mjs</code>) or tell Claude “process
+          my flight brief queue”.
+        </p>
+      )}
       {flights.length === 0 ? (
-        <p className="mt-4 rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">No flights synced yet. Use Refresh from ForeFlight.</p>
+        <p className="mt-4 rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">No flights yet. Use Update list from ForeFlight.</p>
       ) : (
         <>
           <ul className="mt-2 divide-y divide-slate-100">
             {shown.map((f) => (
-              <Row key={f.id} f={f} />
+              <Row key={f.id} f={f} job={jobFor(f.id)} />
             ))}
           </ul>
           {mounted && flights.length > shown.length && (

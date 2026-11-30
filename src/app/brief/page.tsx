@@ -11,7 +11,6 @@ import { VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import NewBriefForm from '@/components/brief/NewBriefForm'
 import LocalTime from '@/components/brief/LocalTime'
 import SavedFlights from '@/components/brief/SavedFlights'
-import JobQueue from '@/components/brief/JobQueue'
 
 // Private, per-pilot tool: never indexed, always rendered for the signed-in viewer.
 export const metadata: Metadata = {
@@ -20,7 +19,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-type BriefRow = { id: string; created_at: string; source: 'foreflight' | 'awc'; aircraft_id: string | null; data: BriefData; analysis: Analysis | null }
+type BriefRow = { id: string; created_at: string; source: 'foreflight' | 'awc'; aircraft_id: string | null; plan_id: string | null; data: BriefData; analysis: Analysis | null }
 
 export default async function BriefHomePage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams
@@ -45,11 +44,18 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
 
   const { data } = await ctx.supabase
     .from('flight_briefs')
-    .select('id, created_at, source, aircraft_id, data, analysis')
+    .select('id, created_at, source, aircraft_id, plan_id, data, analysis')
     .eq('user_id', ctx.user.id)
     .order('created_at', { ascending: false })
-    .limit(15)
-  const briefs = (data ?? []) as BriefRow[]
+    .limit(60)
+  const all = (data ?? []) as BriefRow[]
+  const judge = (b: BriefRow) => {
+    const aircraft = ctx.aircraft.find((a) => a.id === b.aircraft_id)
+    return resolveAssessment(b.analysis ?? null, evaluateBrief(b.data, ctx.minimums, aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)))
+  }
+  // A saved flight's brief shows on its row above; everything else is listed below.
+  const byPlan = new Map(all.filter((b) => b.plan_id).map((b) => [b.plan_id as string, b]))
+  const briefs = all.filter((b) => !b.plan_id).slice(0, 15)
   const [{ data: plans }, jobs] = await Promise.all([
     ctx.supabase.from('flight_plans').select('id, dep, dest, route, rules, cruise_alt_ft, etd, tail, synced_at').eq('user_id', ctx.user.id).order('etd', { ascending: false, nullsFirst: false }).limit(40),
     getRecentJobs(ctx.supabase),
@@ -81,17 +87,40 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
         </p>
       )}
 
-      <JobQueue initial={jobs as React.ComponentProps<typeof JobQueue>['initial']} />
-
       <SavedFlights
         syncedMs={syncedMs}
-        flights={(plans ?? []).map((p) => ({ id: p.id, dep: p.dep, dest: p.dest, route: p.route, rules: p.rules, cruiseAltFt: p.cruise_alt_ft, etdMs: p.etd ? Date.parse(p.etd) : null, tail: p.tail }))}
+        initialJobs={jobs as React.ComponentProps<typeof SavedFlights>['initialJobs']}
+        flights={(plans ?? []).map((p) => {
+          const b = byPlan.get(p.id)
+          const verdict = b ? judge(b) : null
+          return {
+            id: p.id,
+            dep: p.dep,
+            dest: p.dest,
+            route: p.route,
+            rules: p.rules,
+            cruiseAltFt: p.cruise_alt_ft,
+            etdMs: p.etd ? Date.parse(p.etd) : null,
+            tail: p.tail,
+            brief:
+              b && verdict
+                ? {
+                    id: b.id,
+                    verdictLabel: VERDICT_LABEL[verdict.verdict],
+                    chip: VERDICT_STYLE[verdict.verdict].chip,
+                    headline: b.analysis?.headline ?? verdict.risks[0]?.title ?? 'Nothing flagged against your limits.',
+                    pulledMs: b.data.generatedMs,
+                    etdMs: b.data.etdMs,
+                  }
+                : null,
+          }
+        })}
       />
 
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">New brief from free weather data</h2>
+        <h2 className="text-base font-semibold text-slate-900">A route that is not in ForeFlight</h2>
         <p className="mt-1 text-sm text-slate-500">
-          For a route that is not saved in ForeFlight. Uses the Aviation Weather Center and GFS winds aloft: direct route, no NOTAMs or TFRs. Runs instantly, no Claude needed.
+          Free weather data only: direct route, no NOTAMs or TFRs, limit checks without Claude’s analysis. Runs instantly.
         </p>
         {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         <div className="mt-4">
@@ -99,15 +128,14 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
         </div>
       </section>
 
+      {briefs.length > 0 && (
       <section className="mt-8">
-        <h2 className="text-base font-semibold text-slate-900">Recent briefs</h2>
-        {briefs.length === 0 ? (
-          <p className="mt-3 rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">No briefs yet. Run one above.</p>
-        ) : (
+        <h2 className="text-base font-semibold text-slate-900">Other briefs</h2>
+        <p className="mt-1 text-sm text-slate-500">Free-data briefs, and briefs from before flights kept a single brief each.</p>
+        {(
           <ul className="mt-3 space-y-3">
             {briefs.map((b) => {
-              const aircraft = ctx.aircraft.find((a) => a.id === b.aircraft_id)
-              const { verdict, risks: findings } = resolveAssessment(b.analysis ?? null, evaluateBrief(b.data, ctx.minimums, aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)))
+              const { verdict, risks: findings } = judge(b)
               const top = findings[0]
               const style = VERDICT_STYLE[verdict]
               return (
@@ -135,6 +163,7 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
           </ul>
         )}
       </section>
+      )}
     </div>
   )
 }

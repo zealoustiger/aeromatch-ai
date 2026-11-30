@@ -37,7 +37,7 @@ export async function getPilotContext() {
   }
 }
 
-/** Non-chat jobs from the last six hours, newest first (what the "With Claude" panel shows). */
+/** Non-chat jobs from the last six hours, newest first (shown against each flight on /brief). */
 export async function getRecentJobs(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>) {
   const since = new Date(Date.now() - 6 * 3600000).toISOString()
   const { data } = await supabase
@@ -46,6 +46,6 @@ export async function getRecentJobs(supabase: Awaited<ReturnType<typeof createSe
     .neq('kind', 'chat')
     .gte('created_at', since)
     .order('created_at', { ascending: false })
-    .limit(12)
+    .limit(40)
   return data ?? []
 }

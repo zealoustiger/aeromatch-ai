@@ -17,6 +17,10 @@
 //       Print everything Claude needs to judge the flight: the full brief
 //       (stations, grids, advisories, PIREPs, NOTAMs) and the limit checks.
 //
+//   ingest … --plan <ForeFlight flight_plan_id>
+//       Tie the brief to that saved flight. A flight has one brief: ingesting
+//       again refreshes it in place. (--job does this on its own.)
+//
 //   narrate --id <brief id> --file <analysis.json>
 //       Save Claude's assessment: the risk list (which sets the verdict), the
 //       options under each risk and the summary. Rejected if a failed limit
@@ -104,24 +108,48 @@ async function context(userId, tail) {
   }
 }
 
-async function save(userId, data, aircraft) {
-  const { data: row, error } = await db
-    .from('flight_briefs')
-    .insert({
-      user_id: userId,
-      source: data.source,
-      dep: data.dep,
-      dest: data.dest,
-      rules: data.rules,
-      cruise_alt_ft: data.cruiseAltFt,
-      etd: new Date(data.etdMs).toISOString(),
-      aircraft_id: aircraft?.id ?? null,
-      data,
-    })
-    .select('id')
-    .single()
+/**
+ * A saved ForeFlight flight plan has exactly one brief. Analysing the plan
+ * again refreshes that brief in place (same id, so its link and chat survive)
+ * and clears the old assessment, which no longer matches the weather.
+ */
+async function save(userId, data, aircraft, planId = null) {
+  const cols = {
+    user_id: userId,
+    source: data.source,
+    dep: data.dep,
+    dest: data.dest,
+    rules: data.rules,
+    cruise_alt_ft: data.cruiseAltFt,
+    etd: new Date(data.etdMs).toISOString(),
+    aircraft_id: aircraft?.id ?? null,
+    data,
+  }
+  if (planId) {
+    const { data: existing } = await db.from('flight_briefs').select('id').eq('plan_id', planId).maybeSingle()
+    if (existing) {
+      const { error } = await db.from('flight_briefs').update({ ...cols, analysis: null, created_at: new Date().toISOString() }).eq('id', existing.id)
+      if (error) fail(`could not refresh the brief: ${error.message}`)
+      return existing.id
+    }
+  }
+  const { data: row, error } = await db.from('flight_briefs').insert({ ...cols, plan_id: planId }).select('id').single()
   if (error) fail(`could not save the brief: ${error.message}`)
   return row.id
+}
+
+/** The saved plan a brief belongs to: from the queued job, or from --plan <ForeFlight flight_plan_id>. */
+async function planFor(userId) {
+  let ffId = flag('plan') || null
+  const jobId = flag('job')
+  if (jobId) {
+    const { data: job } = await db.from('flight_jobs').select('payload').eq('id', jobId).maybeSingle()
+    if (job?.payload?.plan_id) return job.payload.plan_id
+    ffId = ffId || job?.payload?.foreflight_plan_id || null
+  }
+  if (!ffId) return null
+  const { data: plan } = await db.from('flight_plans').select('id').eq('user_id', userId).eq('foreflight_plan_id', ffId).maybeSingle()
+  return plan?.id ?? null
 }
 
 async function loadBrief(id) {
@@ -207,7 +235,7 @@ if (command === 'ingest') {
   const ctx = await context(userId, tail)
   const data = await buildFromForeflight(markdown)
   if (ctx.aircraft) data.aircraftLabel = `${ctx.aircraft.tail}${ctx.aircraft.label ? ` · ${ctx.aircraft.label}` : ''}`
-  const briefId = await save(userId, data, ctx.aircraft)
+  const briefId = await save(userId, data, ctx.aircraft, await planFor(userId))
   await finishJob(flag('job'), { brief_id: briefId })
   report(briefId, data, ctx)
 } else if (command === 'awc') {

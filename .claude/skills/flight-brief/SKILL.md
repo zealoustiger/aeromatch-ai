@@ -31,6 +31,9 @@ cruise altitude, VFR/IFR, tail number and route.
   primary aircraft, direct route.
 - If a saved ForeFlight flight plan matches (`list_flights`), brief that plan by
   `flight_plan_id` instead of rebuilding it.
+  Then add `--plan <flight_plan_id>` to the `ingest` command. A saved flight has
+  one brief: ingesting it again refreshes that brief in place and clears the old
+  assessment, so always redo step 4 afterwards.
 
 ## Steps
 

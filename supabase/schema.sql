@@ -1307,3 +1307,10 @@ create policy "own flight jobs read" on flight_jobs for select to authenticated 
 create policy "own flight jobs queue" on flight_jobs for insert to authenticated with check ((select auth.uid()) = user_id and status = 'queued');
 create policy "own flight chat read" on flight_chat_messages for select to authenticated using ((select auth.uid()) = user_id);
 create policy "own flight chat ask" on flight_chat_messages for insert to authenticated with check ((select auth.uid()) = user_id and role = 'user');
+
+-- ── Flight Brief: one brief per saved flight  (migration: flight_brief_one_per_plan — APPLIED 2026-11-29)
+-- A ForeFlight flight plan is analysed once; analysing it again refreshes that
+-- same brief in place (scripts/flight-brief.mjs `save`). Free-data briefs have
+-- no plan and are not limited.
+alter table flight_briefs add column if not exists plan_id uuid references flight_plans(id) on delete set null;
+create unique index if not exists flight_briefs_plan_uidx on flight_briefs (plan_id) where plan_id is not null;
