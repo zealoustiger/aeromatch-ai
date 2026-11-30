@@ -31,7 +31,7 @@ export function buildChatContext(d: BriefData, mins: Minimums, caps: AircraftCap
     'FINDINGS (computed by fixed rules, most serious first):'
   )
   findings.forEach((f, i) => {
-    out.push(`${i + 1}. [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ''} — ${f.detail}${f.limit ? ` | limit ${f.limit.name}: yours ${f.limit.yours}, this flight ${f.limit.actual}` : ''}`)
+    out.push(`${i + 1}. id=${f.id} [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ''} — ${f.detail}${f.limit ? ` | limit ${f.limit.name}: yours ${f.limit.yours}, this flight ${f.limit.actual}` : ''}`)
     f.evidence.slice(0, 4).forEach((e) => out.push(`   ${e.label}: ${e.raw.slice(0, 600)}`))
   })
   if (!findings.length) out.push('(none)')
@@ -77,4 +77,6 @@ export const CHAT_INSTRUCTIONS = `You are answering a pilot's question about one
 - The rule verdict and findings are fixed. Explain, compare and reason about them; do not soften a no-go or declare a flight safe.
 - Be direct and brief: a few sentences or a short list. Use the pilot's own minimums and aircraft limits when they matter.
 - This is a decision aid, not an official briefing. The pilot in command decides. Do not repeat that disclaimer in every answer.
-- Plain text only, no markdown headers or tables.`
+- Plain text only, no markdown headers or tables.
+- The first time you rely on a finding, put its id in double square brackets right after the sentence, like [[crosswind-destination]]. The page turns that into a link that jumps to the finding. Use only ids listed in FINDINGS, at most once each.
+- A PILOT message that starts with "Re: <thing>" is asking about that specific finding or part of the page. Answer about that thing first.`

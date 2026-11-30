@@ -10,7 +10,7 @@ import type { Analysis, BriefData, Finding, Severity } from '@/lib/brief/types'
 import { CAT_STYLE, SEVERITY_STYLE, VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import ProfileChart from '@/components/brief/ProfileChart'
 import LocalTime from '@/components/brief/LocalTime'
-import BriefChat from '@/components/brief/BriefChat'
+import BriefAssistant, { AskAboutButton, AskClaudeButton } from '@/components/brief/BriefAssistant'
 import { deleteBrief } from '../actions'
 
 export const metadata: Metadata = {
@@ -27,17 +27,19 @@ const pre = 'mt-1 overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-
 function FindingCard({ f, rank }: { f: Finding; rank: number }) {
   const s = SEVERITY_STYLE[f.severity]
   return (
-    <details className={`group rounded-xl border border-l-4 border-slate-200 bg-white ${s.bar}`} open={rank === 1}>
+    <details id={`finding-${f.id}`} className={`group scroll-mt-24 rounded-xl border border-l-4 border-slate-200 bg-white transition-shadow ${s.bar}`} open={rank === 1}>
       <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-3">
         <span className="mt-0.5 w-5 shrink-0 text-right text-sm font-semibold tabular-nums text-slate-400">{rank}</span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium text-slate-900">{f.title}</span>
           {f.where && <span className="block text-xs text-slate-500">{f.where}</span>}
         </span>
+        <AskAboutButton label={f.title} className="hidden shrink-0 sm:inline-flex" />
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${s.chip}`}>{s.label}</span>
       </summary>
       <div className="space-y-3 border-t border-slate-100 px-4 py-3 pl-12 text-sm text-slate-700">
         <p>{f.detail}</p>
+        <AskAboutButton label={f.title} className="sm:hidden" />
         {f.limit && (
           <dl className="grid max-w-md grid-cols-2 gap-3">
             <div className="rounded-lg bg-slate-50 px-3 py-2">
@@ -94,10 +96,19 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
   const stations = d.stations.filter((s) => s.role !== 'enroute' || s.offNm <= 25)
 
   return (
+    <BriefAssistant
+      briefId={brief.id}
+      initialMessages={(chatMessages ?? []) as React.ComponentProps<typeof BriefAssistant>['initialMessages']}
+      initialJob={(chatJobs?.[0] ?? null) as React.ComponentProps<typeof BriefAssistant>['initialJob']}
+      findings={findings.map((f) => ({ id: f.id, title: f.title }))}
+    >
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <Link href="/brief" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 hover:underline">
-        <ArrowLeft className="h-4 w-4" /> All briefs
-      </Link>
+      <div className="flex items-center justify-between gap-3">
+        <Link href="/brief" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 hover:underline">
+          <ArrowLeft className="h-4 w-4" /> All briefs
+        </Link>
+        <AskClaudeButton />
+      </div>
 
       <header className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -160,19 +171,6 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
         </p>
       </section>
 
-      {/* Ask Claude */}
-      <section className={`mt-4 ${card}`}>
-        <h2 className={`flex items-center gap-2 ${h2}`}>
-          <Sparkles className="h-4 w-4 text-sky-600" /> Ask Claude about this flight
-        </h2>
-        <p className="mb-3 mt-1 text-sm text-slate-500">Answered by Claude on your subscription from this brief’s data, so replies take up to a minute.</p>
-        <BriefChat
-          briefId={brief.id}
-          initialMessages={(chatMessages ?? []) as React.ComponentProps<typeof BriefChat>['initialMessages']}
-          initialJob={(chatJobs?.[0] ?? null) as React.ComponentProps<typeof BriefChat>['initialJob']}
-        />
-      </section>
-
       {/* Flight facts */}
       <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-6">
         {[
@@ -204,7 +202,10 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
 
       {/* Profile */}
       <section className={`mt-8 ${card}`}>
-        <h2 className={h2}>Route profile</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className={h2}>Route profile</h2>
+          <AskAboutButton label="the route profile (terrain, flight path, icing, turbulence, temperature and wind by altitude)" />
+        </div>
         <p className="mb-4 mt-1 text-sm text-slate-500">
           Side view of the flight. Switch layers to see where each hazard sits relative to your path.
           {brief.source === 'awc' && ' On free data, icing and turbulence show AIRMET and SIGMET altitude bands, not a forecast model.'}
@@ -214,7 +215,10 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
 
       {/* Stations */}
       <section className={`mt-8 ${card}`}>
-        <h2 className={h2}>Weather along the route</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className={h2}>Weather along the route</h2>
+          <AskAboutButton label="the weather at the stations along the route" />
+        </div>
         <p className="mt-1 text-sm text-slate-500">Each station as it is now, and as forecast when you pass it. Stations within 25 NM of the direct track.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
@@ -375,5 +379,6 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
         </form>
       </footer>
     </div>
+    </BriefAssistant>
   )
 }
