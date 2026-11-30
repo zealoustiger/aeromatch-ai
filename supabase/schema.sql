@@ -1243,3 +1243,67 @@ create policy "own flight aircraft" on flight_aircraft
   for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 create policy "own flight briefs" on flight_briefs
   for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+-- ── Flight Brief: queue + chat  (migration: flight_brief_queue_and_chat — APPLIED 2026-11-29)
+-- The site cannot call ForeFlight (its connector only exists inside a Claude
+-- session), so /brief QUEUES work and a Claude session or
+-- scripts/flight-bridge.mjs does it with the service role. Pilots may read
+-- their own rows and insert queued jobs / their own questions; only the
+-- service role writes results, so a browser can never forge a "done" job or an
+-- assistant message.
+create table if not exists flight_plans (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  foreflight_plan_id text not null,
+  dep text not null,
+  dest text not null,
+  route text,
+  rules text,
+  cruise_alt_ft integer,
+  etd timestamptz,
+  ete_seconds integer,
+  tail text,
+  foreflight_aircraft_id text,
+  synced_at timestamptz not null default now(),
+  unique (user_id, foreflight_plan_id)
+);
+create index if not exists flight_plans_user_etd_idx on flight_plans (user_id, etd desc);
+
+create table if not exists flight_jobs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('brief', 'sync_flights', 'chat')),
+  payload jsonb not null default '{}'::jsonb,
+  status text not null default 'queued' check (status in ('queued', 'running', 'done', 'error')),
+  brief_id uuid references flight_briefs(id) on delete cascade,
+  error text,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz
+);
+create index if not exists flight_jobs_user_created_idx on flight_jobs (user_id, created_at desc);
+create index if not exists flight_jobs_status_idx on flight_jobs (status, created_at);
+create index if not exists flight_jobs_brief_idx on flight_jobs (brief_id);
+
+create table if not exists flight_chat_messages (
+  id uuid primary key default gen_random_uuid(),
+  brief_id uuid not null references flight_briefs(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null check (role in ('user', 'assistant')),
+  content text not null,
+  job_id uuid references flight_jobs(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists flight_chat_brief_idx on flight_chat_messages (brief_id, created_at);
+create index if not exists flight_chat_user_idx on flight_chat_messages (user_id);
+create index if not exists flight_chat_job_idx on flight_chat_messages (job_id);
+
+alter table flight_plans enable row level security;
+alter table flight_jobs enable row level security;
+alter table flight_chat_messages enable row level security;
+
+create policy "own flight plans read" on flight_plans for select to authenticated using ((select auth.uid()) = user_id);
+create policy "own flight jobs read" on flight_jobs for select to authenticated using ((select auth.uid()) = user_id);
+create policy "own flight jobs queue" on flight_jobs for insert to authenticated with check ((select auth.uid()) = user_id and status = 'queued');
+create policy "own flight chat read" on flight_chat_messages for select to authenticated using ((select auth.uid()) = user_id);
+create policy "own flight chat ask" on flight_chat_messages for insert to authenticated with check ((select auth.uid()) = user_id and role = 'user');

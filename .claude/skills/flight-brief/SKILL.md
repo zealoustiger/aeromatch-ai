@@ -68,6 +68,11 @@ cruise altitude, VFR/IFR, tail number and route.
    - If the verdict is `go`, say what the thinnest margin is rather than "all clear".
    - If `notes` says defaults were used or the tail is unknown, say so in `why`.
    - Missing data (`category: "data"`) is a risk to mention, not a pass.
+   - Before saying when a no-go clears, run
+     `node --experimental-strip-types --no-warnings scripts/flight-brief.mjs scan --id <id>`.
+     It re-scores the brief at each later departure hour. Reading one TAF by eye
+     misses the other airport: a wind shift that fixes the destination can break
+     the departure. Quote the first hour the scan shows clear, and its caveat.
 
    Then attach it:
 
@@ -78,6 +83,37 @@ cruise altitude, VFR/IFR, tail number and route.
 5. **Reply** with the verdict, the headline, the two or three findings that drive
    it, and the brief's URL. State that it is a decision aid and not an official
    briefing. Keep it short: the page has the detail.
+
+## Queue mode
+
+The `/brief` pages cannot reach ForeFlight, so they queue jobs for a Claude
+session. Triggered by "process my flight brief queue" or by
+`scripts/flight-bridge.mjs` naming one job id. `FB` below is
+`node --experimental-strip-types --no-warnings scripts/flight-brief.mjs`.
+
+1. `FB jobs` lists queued jobs (the bridge gives you one id; then handle only that).
+2. For each job, claim it with `FB job-start --id <id>`. If that fails, someone
+   else has it: skip. Then by `kind`:
+
+   - **`brief`** — `payload` is a saved ForeFlight flight. If
+     `payload.departure_time` is null, brief the saved plan as is: call
+     `generate_flight_briefing` with `flight_plan_id = payload.foreflight_plan_id`.
+     Otherwise the pilot chose a new time: call it ad hoc with `flight.from`/`to`,
+     `route`, `cruise_altitude_ft`, `flight_rules`, `aircraft_id =
+     payload.foreflight_aircraft_id` and `departure_time = payload.departure_time`.
+     Then run Steps 3 and 4 above, adding `--job <id>` to the `ingest` command
+     (that links the brief and closes the job) with `--tail <payload.tail>`.
+   - **`sync_flights`** — call `list_flights` with `{}` and run
+     `FB sync-flights --file <result file> --job <id>`.
+   - **`chat`** — run `FB chat-context --job <id>`; it prints the answering rules,
+     the full brief context and the conversation. Answer the last PILOT message
+     under those rules. For any "when" or "what time" question run `FB scan --id
+     <brief id>` first. Use ForeFlight tools only if the question needs data the
+     context lacks. Write the answer to a scratch file and run
+     `FB chat-reply --job <id> --file <answer file>`.
+
+3. If a job cannot be completed, run `FB job-fail --id <id> --error "<short reason>"`
+   so the page stops waiting. Never leave a claimed job open.
 
 ## No ForeFlight?
 

@@ -20,6 +20,20 @@
 //   awc --from KSQL --to KTRK --alt 9500 [--rules VFR] [--etd ISO] [--tail N123AB]
 //       Free-data brief with no ForeFlight (same thing the web form does).
 //
+//   sync-flights --file <list_flights.json> [--job <id>]
+//       Cache the pilot's saved ForeFlight flights so /brief can list them.
+//
+//   jobs                       List work queued from the website (oldest first).
+//   job-start --id <id>        Claim a queued job (fails if someone else has it).
+//   job-fail --id <id> --error "<why>"
+//   ingest … --job <id>        (same as ingest) and mark that job done.
+//   scan --id <brief id> [--hours 24]
+//       Re-score a saved brief at each later departure hour (surface forecasts
+//       shift with time; the icing/turbulence grids do not). Use it before
+//       telling the pilot when a no-go clears.
+//   chat-context --job <id>    Print the brief context + conversation for a chat job.
+//   chat-reply --job <id> --file <answer.txt>   Post the answer and finish the job.
+//
 // All commands accept --email <owner>. Default: FLIGHT_BRIEF_OWNER_EMAIL, else the
 // first ADMIN_EMAILS entry. It must be the account the owner signs in to the site with,
 // because briefs are private to the account that owns them.
@@ -33,6 +47,7 @@ import { createClient } from '@supabase/supabase-js'
 import { buildFromAwc, buildFromForeflight } from '../src/lib/brief/build.ts'
 import { evaluateBrief, withDefaults } from '../src/lib/brief/rules.ts'
 import { DEFAULT_CAPS, DEFAULT_MINIMUMS } from '../src/lib/brief/types.ts'
+import { buildChatContext, CHAT_INSTRUCTIONS } from '../src/lib/brief/chatContext.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 dotenv.config({ path: resolve(root, '.env.local'), quiet: true })
@@ -145,6 +160,12 @@ function report(id, data, ctx) {
   )
 }
 
+async function finishJob(jobId, patch) {
+  if (!jobId) return
+  const { error } = await db.from('flight_jobs').update({ status: 'done', finished_at: new Date().toISOString(), ...patch }).eq('id', jobId)
+  if (error) fail(`could not finish job ${jobId}: ${error.message}`)
+}
+
 const readInput = () => {
   const file = flag('file')
   if (!file) fail('--file is required')
@@ -169,7 +190,9 @@ if (command === 'ingest') {
   const ctx = await context(userId, tail)
   const data = await buildFromForeflight(markdown)
   if (ctx.aircraft) data.aircraftLabel = `${ctx.aircraft.tail}${ctx.aircraft.label ? ` · ${ctx.aircraft.label}` : ''}`
-  report(await save(userId, data, ctx.aircraft), data, ctx)
+  const briefId = await save(userId, data, ctx.aircraft)
+  await finishJob(flag('job'), { brief_id: briefId })
+  report(briefId, data, ctx)
 } else if (command === 'awc') {
   const from = flag('from')
   const to = flag('to')
@@ -233,6 +256,118 @@ if (command === 'ingest') {
     out.push({ tail, label: row.label, isDefault: row.is_default, caps })
   }
   console.log(JSON.stringify({ ok: true, aircraft: out }, null, 2))
+} else if (command === 'sync-flights') {
+  const list = JSON.parse(readInput())
+  const userId = await ownerId()
+  const rows = (list.flight_plans ?? [])
+    .filter((f) => f.flight_plan_id && f.from && f.to)
+    .map((f) => ({
+      user_id: userId,
+      foreflight_plan_id: f.flight_plan_id,
+      dep: String(f.from).toUpperCase(),
+      dest: String(f.to).toUpperCase(),
+      route: f.route || null,
+      rules: f.flight_rules === 'IFR' ? 'IFR' : 'VFR',
+      cruise_alt_ft: f.cruise_altitude_ft ?? null,
+      etd: f.departure_time?.instant_utc ?? null,
+      ete_seconds: f.flight_time_seconds ?? null,
+      tail: f.aircraft?.aircraft_tail_number ?? null,
+      foreflight_aircraft_id: f.aircraft?.aircraft_id ?? null,
+      synced_at: new Date().toISOString(),
+    }))
+  if (rows.length) {
+    const { error } = await db.from('flight_plans').upsert(rows, { onConflict: 'user_id,foreflight_plan_id' })
+    if (error) fail(`could not save flights: ${error.message}`)
+  }
+  await finishJob(flag('job'), {})
+  console.log(JSON.stringify({ ok: true, saved: rows.length, hasMore: Boolean(list.has_more), totalInForeFlight: list.total_entries ?? null }))
+} else if (command === 'jobs') {
+  const userId = await ownerId()
+  const { data, error } = await db.from('flight_jobs').select('id, kind, payload, status, brief_id, created_at').eq('user_id', userId).eq('status', 'queued').order('created_at')
+  if (error) fail(error.message)
+  console.log(JSON.stringify({ queued: data }, null, 2))
+} else if (command === 'job-start') {
+  const id = flag('id')
+  if (!id) fail('--id is required')
+  const { data, error } = await db.from('flight_jobs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', id).eq('status', 'queued').select('id, kind, payload, brief_id').maybeSingle()
+  if (error) fail(error.message)
+  if (!data) fail(`job ${id} is not queued (already claimed, finished, or missing)`)
+  console.log(JSON.stringify(data, null, 2))
+} else if (command === 'job-fail') {
+  const id = flag('id')
+  if (!id) fail('--id is required')
+  const { error } = await db.from('flight_jobs').update({ status: 'error', error: String(flag('error') || 'failed').slice(0, 500), finished_at: new Date().toISOString() }).eq('id', id)
+  if (error) fail(error.message)
+  console.log(JSON.stringify({ ok: true, id }))
+} else if (command === 'scan') {
+  const id = flag('id')
+  if (!id) fail('--id is required')
+  const { data: b } = await db.from('flight_briefs').select('data, user_id, aircraft_id').eq('id', id).maybeSingle()
+  if (!b) fail(`brief ${id} not found`)
+  const [{ data: prof }, { data: ac }] = await Promise.all([
+    db.from('flight_pilot_profiles').select('minimums').eq('user_id', b.user_id).maybeSingle(),
+    b.aircraft_id ? db.from('flight_aircraft').select('caps').eq('id', b.aircraft_id).maybeSingle() : Promise.resolve({ data: null }),
+  ])
+  const mins = withDefaults(DEFAULT_MINIMUMS, prof?.minimums)
+  const caps = withDefaults(DEFAULT_CAPS, ac?.caps)
+  const hours = Math.min(48, Number(flag('hours') || 24))
+  const rows = []
+  for (let h = 0; h <= hours; h++) {
+    const shift = h * 3600000
+    const d = structuredClone(b.data)
+    d.etdMs += shift
+    d.etaMs += shift
+    d.profile.forEach((p) => (p.timeMs += shift))
+    d.stations.forEach((st) => (st.etaMs += shift))
+    const e = evaluateBrief(d, mins, caps)
+    rows.push({
+      etd: new Date(d.etdMs).toISOString(),
+      verdict: e.verdict,
+      nogo: e.findings.filter((f) => f.severity === 'nogo').map((f) => `${f.id}${f.limit ? ` (${f.limit.actual})` : ''}`),
+      caution: e.findings.filter((f) => f.severity === 'caution').map((f) => f.id),
+    })
+  }
+  console.log(
+    JSON.stringify(
+      { note: 'Only surface forecasts (TAFs) move with time here. Icing, turbulence, winds aloft, advisories, PIREPs, NOTAMs and TFRs are as of the original brief; beyond a few hours, re-brief.', rows },
+      null,
+      2
+    )
+  )
+} else if (command === 'chat-context') {
+  const id = flag('job')
+  if (!id) fail('--job is required')
+  const { data: job } = await db.from('flight_jobs').select('id, user_id, brief_id, payload').eq('id', id).maybeSingle()
+  if (!job?.brief_id) fail(`chat job ${id} not found`)
+  const [{ data: brief }, { data: msgs }, { data: prof }] = await Promise.all([
+    db.from('flight_briefs').select('data, analysis, aircraft_id').eq('id', job.brief_id).maybeSingle(),
+    db.from('flight_chat_messages').select('role, content, created_at').eq('brief_id', job.brief_id).order('created_at'),
+    db.from('flight_pilot_profiles').select('minimums').eq('user_id', job.user_id).maybeSingle(),
+  ])
+  if (!brief) fail('brief not found')
+  const { data: ac } = brief.aircraft_id ? await db.from('flight_aircraft').select('caps').eq('id', brief.aircraft_id).maybeSingle() : { data: null }
+  console.log(
+    [
+      CHAT_INSTRUCTIONS,
+      '',
+      '===== BRIEF CONTEXT =====',
+      buildChatContext(brief.data, withDefaults(DEFAULT_MINIMUMS, prof?.minimums), withDefaults(DEFAULT_CAPS, ac?.caps), brief.analysis),
+      '',
+      '===== CONVERSATION (answer the last PILOT message) =====',
+      ...(msgs ?? []).map((m) => `${m.role === 'user' ? 'PILOT' : 'CLAUDE'}: ${m.content}`),
+    ].join('\n')
+  )
+} else if (command === 'chat-reply') {
+  const id = flag('job')
+  if (!id) fail('--job is required')
+  const content = readInput().trim()
+  if (!content) fail('the answer file is empty')
+  const { data: job } = await db.from('flight_jobs').select('id, user_id, brief_id').eq('id', id).maybeSingle()
+  if (!job?.brief_id) fail(`chat job ${id} not found`)
+  const { error } = await db.from('flight_chat_messages').insert({ brief_id: job.brief_id, user_id: job.user_id, role: 'assistant', content: content.slice(0, 8000), job_id: id })
+  if (error) fail(error.message)
+  await finishJob(id, {})
+  console.log(JSON.stringify({ ok: true, id }))
 } else {
-  fail('usage: flight-brief.mjs <sync-aircraft|ingest|narrate|awc> [flags] — see the header of this file')
+  fail('usage: flight-brief.mjs <sync-aircraft|sync-flights|ingest|narrate|awc|scan|jobs|job-start|job-fail|chat-context|chat-reply> [flags] — see the header of this file')
 }

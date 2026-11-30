@@ -10,6 +10,7 @@ import type { Analysis, BriefData, Finding, Severity } from '@/lib/brief/types'
 import { CAT_STYLE, SEVERITY_STYLE, VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import ProfileChart from '@/components/brief/ProfileChart'
 import LocalTime from '@/components/brief/LocalTime'
+import BriefChat from '@/components/brief/BriefChat'
 import { deleteBrief } from '../actions'
 
 export const metadata: Metadata = {
@@ -70,6 +71,10 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
   const { data: row } = await ctx.supabase.from('flight_briefs').select('id, created_at, source, aircraft_id, data, analysis').eq('id', id).maybeSingle()
   if (!row) notFound()
   const brief = row as Row
+  const [{ data: chatMessages }, { data: chatJobs }] = await Promise.all([
+    ctx.supabase.from('flight_chat_messages').select('id, role, content, created_at').eq('brief_id', id).order('created_at'),
+    ctx.supabase.from('flight_jobs').select('id, status, error, created_at').eq('brief_id', id).eq('kind', 'chat').order('created_at', { ascending: false }).limit(1),
+  ])
   const d = brief.data
   const aircraft = ctx.aircraft.find((a) => a.id === brief.aircraft_id) ?? null
   const caps = aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)
@@ -153,6 +158,19 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
             </>
           )}
         </p>
+      </section>
+
+      {/* Ask Claude */}
+      <section className={`mt-4 ${card}`}>
+        <h2 className={`flex items-center gap-2 ${h2}`}>
+          <Sparkles className="h-4 w-4 text-sky-600" /> Ask Claude about this flight
+        </h2>
+        <p className="mb-3 mt-1 text-sm text-slate-500">Answered by Claude on your subscription from this brief’s data, so replies take up to a minute.</p>
+        <BriefChat
+          briefId={brief.id}
+          initialMessages={(chatMessages ?? []) as React.ComponentProps<typeof BriefChat>['initialMessages']}
+          initialJob={(chatJobs?.[0] ?? null) as React.ComponentProps<typeof BriefChat>['initialJob']}
+        />
       </section>
 
       {/* Flight facts */}

@@ -2,13 +2,15 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { CloudSun, Settings, LogIn, ArrowRight } from 'lucide-react'
 import { SITE_NAME } from '@/lib/seo'
-import { getPilotContext } from '@/lib/brief/server'
+import { getPilotContext, getRecentJobs } from '@/lib/brief/server'
 import { evaluateBrief, withDefaults } from '@/lib/brief/rules'
 import { DEFAULT_CAPS } from '@/lib/brief/types'
 import type { Analysis, BriefData } from '@/lib/brief/types'
 import { VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import NewBriefForm from '@/components/brief/NewBriefForm'
 import LocalTime from '@/components/brief/LocalTime'
+import SavedFlights from '@/components/brief/SavedFlights'
+import JobQueue from '@/components/brief/JobQueue'
 
 // Private, per-pilot tool: never indexed, always rendered for the signed-in viewer.
 export const metadata: Metadata = {
@@ -47,6 +49,11 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
     .order('created_at', { ascending: false })
     .limit(15)
   const briefs = (data ?? []) as BriefRow[]
+  const [{ data: plans }, jobs] = await Promise.all([
+    ctx.supabase.from('flight_plans').select('id, dep, dest, route, rules, cruise_alt_ft, etd, tail, synced_at').eq('user_id', ctx.user.id).order('etd', { ascending: false, nullsFirst: false }).limit(40),
+    getRecentJobs(ctx.supabase),
+  ])
+  const syncedMs = plans?.length ? Math.max(...plans.map((p) => Date.parse(p.synced_at))) : null
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
@@ -73,19 +80,21 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
         </p>
       )}
 
+      <JobQueue initial={jobs as React.ComponentProps<typeof JobQueue>['initial']} />
+
+      <SavedFlights
+        syncedMs={syncedMs}
+        flights={(plans ?? []).map((p) => ({ id: p.id, dep: p.dep, dest: p.dest, route: p.route, rules: p.rules, cruiseAltFt: p.cruise_alt_ft, etdMs: p.etd ? Date.parse(p.etd) : null, tail: p.tail }))}
+      />
+
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-base font-semibold text-slate-900">New brief from free weather data</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Uses the Aviation Weather Center and GFS winds aloft. Direct route, no NOTAMs or TFRs.
+          For a route that is not saved in ForeFlight. Uses the Aviation Weather Center and GFS winds aloft: direct route, no NOTAMs or TFRs. Runs instantly, no Claude needed.
         </p>
         {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         <div className="mt-4">
           <NewBriefForm aircraft={ctx.aircraft.map((a) => ({ id: a.id, tail: a.tail, label: a.label, isDefault: a.is_default }))} />
-        </div>
-        <div className="mt-5 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
-          <span className="font-semibold text-slate-800">Have ForeFlight?</span> Ask Claude for a brief instead, for example{' '}
-          <code className="rounded bg-white px-1.5 py-0.5 text-[13px] text-slate-800 ring-1 ring-slate-200">/flight-brief KSQL KTRK tomorrow 9am N2463S</code>. It
-          uses your ForeFlight plan, icing and turbulence forecast grids, NOTAMs and TFRs, then saves the result here.
         </div>
       </section>
 

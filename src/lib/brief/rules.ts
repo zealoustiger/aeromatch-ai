@@ -851,7 +851,7 @@ export function evaluateBrief(data: BriefData, mins: Minimums, caps: AircraftCap
   closure(data.notams.dep, data.dep, 'departure')
   closure(data.notams.dest, data.dest, 'destination')
   if (destNight || depNight) {
-    const lights = [...(depNight ? data.notams.dep : []), ...(destNight ? data.notams.dest : [])].filter((n) => /(LGT|PAPI|VASI|PCL|ALS|REIL)\b.*(U\/S|OUT OF SERVICE|UNSERVICEABLE)/.test(n))
+    const lights = [...(depNight ? data.notams.dep : []), ...(destNight ? data.notams.dest : [])].filter((n) => !/\bOBST\b/.test(n) && /(LGT|PAPI|VASI|PCL|ALS|REIL)\b.*(U\/S|OUT OF SERVICE|UNSERVICEABLE)/.test(n))
     if (lights.length) {
       add({ id: 'notam-lights', category: 'runway', severity: 'caution', score: 45, title: 'Airport lighting out of service for a night operation', detail: 'Lighting NOTAMs are active at an airport you will use after dark.', evidence: lights.map((n) => ({ label: 'NOTAM', raw: n })) })
     }

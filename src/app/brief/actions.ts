@@ -136,3 +136,64 @@ export async function deleteBrief(fd: FormData) {
   revalidatePath('/brief')
   redirect('/brief')
 }
+
+/**
+ * Queue a ForeFlight brief for one of the pilot's saved flights. The website
+ * cannot reach ForeFlight itself (its connector only works inside a Claude
+ * session), so this only records the request; a Claude session or the local
+ * bridge (scripts/flight-bridge.mjs) picks it up and saves the brief.
+ */
+export async function queueFlightBrief(fd: FormData) {
+  const ctx = await getPilotContext()
+  if (!ctx) redirect('/auth?next=/brief')
+  const planId = str(fd, 'planId')
+  const { data: plan } = await ctx.supabase.from('flight_plans').select('*').eq('id', planId).maybeSingle()
+  if (!plan) redirect('/brief?error=' + encodeURIComponent('That flight is no longer in the list. Refresh from ForeFlight.'))
+  const etd = str(fd, 'etd')
+  const etdMs = etd ? Date.parse(etd) : NaN
+  await ctx.supabase.from('flight_jobs').insert({
+    user_id: ctx.user.id,
+    kind: 'brief',
+    payload: {
+      foreflight_plan_id: plan.foreflight_plan_id,
+      from: plan.dep,
+      to: plan.dest,
+      route: plan.route,
+      flight_rules: plan.rules,
+      cruise_altitude_ft: plan.cruise_alt_ft,
+      tail: plan.tail,
+      foreflight_aircraft_id: plan.foreflight_aircraft_id,
+      saved_departure_time: plan.etd,
+      // Set only when the pilot picked a different time than the saved plan's.
+      departure_time: Number.isFinite(etdMs) ? new Date(etdMs).toISOString() : null,
+    },
+  })
+  revalidatePath('/brief')
+  redirect('/brief?queued=1')
+}
+
+export async function queueFlightSync() {
+  const ctx = await getPilotContext()
+  if (!ctx) redirect('/auth?next=/brief')
+  const { data: pending } = await ctx.supabase.from('flight_jobs').select('id').eq('kind', 'sync_flights').in('status', ['queued', 'running']).limit(1)
+  if (!pending?.length) await ctx.supabase.from('flight_jobs').insert({ user_id: ctx.user.id, kind: 'sync_flights', payload: {} })
+  revalidatePath('/brief')
+  redirect('/brief?queued=1')
+}
+
+/** Ask Claude a question about a brief. Returns the queued job id, or an error string. */
+export async function askAboutBrief(briefId: string, question: string): Promise<{ ok: true; jobId: string } | { ok: false; error: string }> {
+  const ctx = await getPilotContext()
+  if (!ctx) return { ok: false, error: 'Sign in again to ask a question.' }
+  const text = question.trim().slice(0, 2000)
+  if (!text) return { ok: false, error: 'Type a question first.' }
+  const { data: brief } = await ctx.supabase.from('flight_briefs').select('id').eq('id', briefId).maybeSingle()
+  if (!brief) return { ok: false, error: 'Brief not found.' }
+  const { data: open } = await ctx.supabase.from('flight_jobs').select('id').eq('brief_id', briefId).eq('kind', 'chat').in('status', ['queued', 'running']).limit(1)
+  if (open?.length) return { ok: false, error: 'Claude is still answering your last question.' }
+  const { data: job, error } = await ctx.supabase.from('flight_jobs').insert({ user_id: ctx.user.id, kind: 'chat', brief_id: briefId, payload: {} }).select('id').single()
+  if (error || !job) return { ok: false, error: 'Could not queue the question.' }
+  const { error: e2 } = await ctx.supabase.from('flight_chat_messages').insert({ brief_id: briefId, user_id: ctx.user.id, role: 'user', content: text, job_id: job.id })
+  if (e2) return { ok: false, error: 'Could not save the question.' }
+  return { ok: true, jobId: job.id }
+}

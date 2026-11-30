@@ -13,7 +13,7 @@
 import type { AircraftCaps, BriefData, CrossSection, FlightRules, ProfilePoint, TerrainSpan, WindCell } from './types.ts'
 import { fetchAirport, loadAdvisories, loadPireps, loadStations, samplePoints } from './awc.ts'
 import { parseForeflightBriefing } from './foreflight.ts'
-import { bearingTrue, distanceNm, windComponents } from './geo.ts'
+import { bearingTrue, distanceNm, profileAt, windComponents } from './geo.ts'
 
 export async function buildFromForeflight(markdown: string, nowMs = Date.now()): Promise<BriefData> {
   const { data, stationIds } = parseForeflightBriefing(markdown, nowMs)
@@ -29,7 +29,16 @@ export async function buildFromForeflight(markdown: string, nowMs = Date.now()):
       loadStations(data, dep, dest, { ids }),
       loadAdvisories(samplePoints(dep, dest, data.distanceNm), data.etdMs),
     ])
-    stations = st
+    // Stations are placed on the direct track, but a routed flight is longer
+    // than direct. Stretch their positions onto the planned distance so each
+    // "when you pass" time lines up with ForeFlight's flight path. Approximate
+    // for doglegs; exact for direct routes.
+    const direct = distanceNm(dep, dest)
+    const stretch = direct > 1 && data.distanceNm > direct ? data.distanceNm / direct : 1
+    stations = st.map((x) => {
+      const alongNm = x.role === 'destination' ? data.distanceNm : x.alongNm * stretch
+      return { ...x, alongNm, etaMs: x.role === 'destination' ? data.etaMs : profileAt(data.profile, alongNm).timeMs }
+    })
     advisories = adv.advisories
     gaps.push(...adv.gaps)
     if (!st.length) gaps.push('No METAR or TAF data could be loaded for the route.')
