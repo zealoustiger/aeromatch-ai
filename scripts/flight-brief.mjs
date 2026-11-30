@@ -20,7 +20,9 @@
 //   awc --from KSQL --to KTRK --alt 9500 [--rules VFR] [--etd ISO] [--tail N123AB]
 //       Free-data brief with no ForeFlight (same thing the web form does).
 //
-// All commands accept --email <owner>; default is the first ADMIN_EMAILS entry.
+// All commands accept --email <owner>. Default: FLIGHT_BRIEF_OWNER_EMAIL, else the
+// first ADMIN_EMAILS entry. It must be the account the owner signs in to the site with,
+// because briefs are private to the account that owns them.
 // Reads .env.local for the Supabase service key. Never prints secrets.
 
 import { readFileSync } from 'node:fs'
@@ -52,8 +54,8 @@ const db = createClient(url, key, { auth: { persistSession: false, autoRefreshTo
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL || 'https://clubhanger.com').replace(/\/$/, '')
 
 async function ownerId() {
-  const email = (flag('email') || (process.env.ADMIN_EMAILS || '').split(',')[0] || '').trim().toLowerCase()
-  if (!email) fail('no --email given and ADMIN_EMAILS is empty')
+  const email = (flag('email') || process.env.FLIGHT_BRIEF_OWNER_EMAIL || (process.env.ADMIN_EMAILS || '').split(',')[0] || '').trim().toLowerCase()
+  if (!email) fail('no --email given, and neither FLIGHT_BRIEF_OWNER_EMAIL nor ADMIN_EMAILS is set')
   for (let page = 1; page <= 20; page++) {
     const { data, error } = await db.auth.admin.listUsers({ page, perPage: 200 })
     if (error) fail(`could not list users: ${error.message}`)

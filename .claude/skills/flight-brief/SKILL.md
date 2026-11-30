@@ -92,8 +92,10 @@ Then do steps 4 and 5 the same way.
 
 ## Notes
 
-- All commands accept `--email <address>`; the default owner is the first
-  `ADMIN_EMAILS` entry in `.env.local`.
+- All commands accept `--email <address>`. The default owner is
+  `FLIGHT_BRIEF_OWNER_EMAIL` in `.env.local`, else the first `ADMIN_EMAILS` entry.
+  It must be the account the pilot signs in to the site with: briefs are private
+  to the owning account, so a brief saved under another address shows as 404.
 - Minimums and aircraft capabilities are edited at `/brief/settings`. Saved briefs
   are re-scored against the current values every time they are opened.
 - Tests: `node --experimental-strip-types --test src/lib/brief/*.test.ts`.
