@@ -421,7 +421,7 @@ export function evaluateBrief(data: BriefData, mins: Minimums, caps: AircraftCap
         severity: 'caution',
         score: shear.kt >= 40 ? 59 : 50,
         title: `Low-level wind shear forecast at ${name}`,
-        detail: `${w.label} carries wind shear: ${String(shear.dir).padStart(3, '0')}° at ${shear.kt} kt at ${ft(shear.hgtFt)} above the field, against ${windTxt} on the surface. Expect large airspeed swings on short final and after liftoff.`,
+        detail: `${w.label} carries wind shear: ${String(shear.dir).padStart(3, '0')}° at ${shear.kt} kt at ${ft(shear.hgtFt > 10000 ? shear.hgtFt / 100 : shear.hgtFt)} above the field, against ${windTxt} on the surface. Expect large airspeed swings on short final and after liftoff.`,
         where: name,
         evidence: ev,
       })

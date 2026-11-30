@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { askAboutBrief } from '@/app/brief/actions'
+import { showFinding } from './BriefTabs'
 
 export type ChatMsg = { id: string; role: 'user' | 'assistant'; content: string; created_at: string }
 export type ChatJob = { id: string; status: 'queued' | 'running' | 'done' | 'error'; error: string | null; created_at: string } | null
@@ -13,16 +14,6 @@ const SUGGESTIONS = ['What is the earliest this could become a go?', 'Would a di
 function splitAbout(content: string): { about: string | null; body: string } {
   const m = /^Re: (.+)\n([\s\S]*)$/.exec(content)
   return m ? { about: m[1], body: m[2] } : { about: null, body: content }
-}
-
-/** Scroll to a finding on the page, open it and flash it. */
-function showFinding(id: string) {
-  const el = document.getElementById(`finding-${id}`)
-  if (!el) return
-  if (el instanceof HTMLDetailsElement) el.open = true
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  el.classList.add('ring-2', 'ring-sky-400', 'ring-offset-2')
-  window.setTimeout(() => el.classList.remove('ring-2', 'ring-sky-400', 'ring-offset-2'), 2200)
 }
 
 /**

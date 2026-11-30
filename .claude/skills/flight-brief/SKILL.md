@@ -52,16 +52,23 @@ cruise altitude, VFR/IFR, tail number and route.
 
    ```json
    {
-     "headline": "One line naming the single biggest risk, concrete (altitudes, place)",
-     "why": "3-5 sentences: the mechanism, how the top findings connect, and why the obvious workaround does or does not work",
-     "whatWouldChangeIt": "The specific observable changes that would flip the picture, with numbers from the pilot's minimums",
-     "alternatives": ["up to 4 short options: delay, different altitude or route, IFR, drive"],
+     "headline": "One short line naming the single biggest risk, concrete (altitudes, place)",
+     "why": "2 or 3 bullets, one per line, each under 20 words: the mechanism, then why the obvious workaround does or does not work",
+     "whatWouldChangeIt": "1 or 2 bullets, one per line: the observable change that would flip it, with numbers from the pilot's minimums",
+     "alternatives": ["up to 3 options, a few words each: delay, different altitude or route, IFR, drive"],
+     "mitigations": { "<finding id>": ["optional: up to 2 short options for that risk that the page's rule-based options would miss"] },
      "rankedIds": ["finding ids, most important first"],
      "model": "<your model id>"
    }
    ```
 
    Rules for the writing:
+   - Short beats complete. The page shows `why` as bullets and the pilot reads it
+     in seconds; the detail lives in each risk. No sentence over 20 words.
+   - The page already lists rule-based options under every risk (wait, file IFR,
+     nearby VFR airports, smoother altitude). Use `mitigations` only to add
+     something specific those rules cannot know, grounded in the evidence. Omit it
+     otherwise.
    - Rank by what would actually hurt this pilot in this aircraft, not by score.
      Group findings that share one cause (a front, a marine layer) into one story.
    - Use only facts in the findings and evidence. Quote numbers exactly.

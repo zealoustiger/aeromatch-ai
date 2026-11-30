@@ -55,7 +55,7 @@ function obs(src: Record<string, unknown>, raw?: string): WxObs {
     cat: flightCategory(ceilingFt, visSm),
     shear:
       num(src.wshearHgt) != null && num(src.wshearSpd) != null
-        ? { hgtFt: (num(src.wshearHgt) as number) * 100, dir: num(src.wshearDir) ?? 0, kt: num(src.wshearSpd) as number }
+        ? { hgtFt: shearHeightFt(num(src.wshearHgt) as number), dir: num(src.wshearDir) ?? 0, kt: num(src.wshearSpd) as number }
         : null,
     raw,
   }
@@ -164,6 +164,9 @@ export async function loadStations(
     .sort((x, y) => x.alongNm - y.alongNm)
 }
 
+/** The API reports the shear height in feet (WS020 → 2000). Tolerate hundreds of feet too. */
+export const shearHeightFt = (v: number) => (v < 100 ? v * 100 : v > 10000 ? v / 100 : v)
+
 const flToFt = (v: unknown): number | null => {
   if (v == null) return null
   const s = String(v)
@@ -207,6 +210,7 @@ export async function loadAdvisories(points: LatLon[], etdMs: number): Promise<{
       topFt,
       validFromMs: validMs,
       validToMs: num(g.expireTime) != null ? (num(g.expireTime) as number) * 1000 : null,
+      coords: poly(g.coords),
       detail: `G-AIRMET ${g.product ?? ''} ${hazard}${g.severity ? ` ${g.severity}` : ''}${baseFt != null || topFt != null ? ` ${g.base ?? ''}${g.base === 'FZL' ? ` (${g.fzlbase}-${g.fzltop})` : ''} to FL${g.top ?? '?'}` : ''}${g.due_to ? ` — ${g.due_to}` : ''} — valid ${g.validTime ?? '?'}`,
     })
   }
@@ -221,6 +225,7 @@ export async function loadAdvisories(points: LatLon[], etdMs: number): Promise<{
       validFromMs: num(s.validTimeFrom) != null ? (num(s.validTimeFrom) as number) * 1000 : null,
       validToMs: num(s.validTimeTo) != null ? (num(s.validTimeTo) as number) * 1000 : null,
       detail: String(s.rawAirSigmet ?? ''),
+      coords: poly(s.coords),
     })
   }
   const latest = Math.max(0, ...out.map((a) => a.validToMs ?? 0))

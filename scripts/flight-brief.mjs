@@ -46,6 +46,7 @@ import dotenv from 'dotenv'
 import { createClient } from '@supabase/supabase-js'
 import { buildFromAwc, buildFromForeflight } from '../src/lib/brief/build.ts'
 import { evaluateBrief, withDefaults } from '../src/lib/brief/rules.ts'
+import { scanDepartures } from '../src/lib/brief/scan.ts'
 import { DEFAULT_CAPS, DEFAULT_MINIMUMS } from '../src/lib/brief/types.ts'
 import { buildChatContext, CHAT_INSTRUCTIONS } from '../src/lib/brief/chatContext.ts'
 
@@ -220,6 +221,14 @@ if (command === 'ingest') {
     whatWouldChangeIt: a.whatWouldChangeIt.trim(),
     alternatives: Array.isArray(a.alternatives) ? a.alternatives.filter((x) => typeof x === 'string').slice(0, 5) : [],
     rankedIds: Array.isArray(a.rankedIds) ? a.rankedIds.filter((x) => typeof x === 'string') : [],
+    mitigations:
+      a.mitigations && typeof a.mitigations === 'object' && !Array.isArray(a.mitigations)
+        ? Object.fromEntries(
+            Object.entries(a.mitigations)
+              .filter(([, v]) => Array.isArray(v))
+              .map(([k, v]) => [k, v.filter((x) => typeof x === 'string').slice(0, 3)])
+          )
+        : undefined,
     model: typeof a.model === 'string' ? a.model : 'claude',
     generatedMs: Date.now(),
   }
@@ -311,22 +320,12 @@ if (command === 'ingest') {
   const mins = withDefaults(DEFAULT_MINIMUMS, prof?.minimums)
   const caps = withDefaults(DEFAULT_CAPS, ac?.caps)
   const hours = Math.min(48, Number(flag('hours') || 24))
-  const rows = []
-  for (let h = 0; h <= hours; h++) {
-    const shift = h * 3600000
-    const d = structuredClone(b.data)
-    d.etdMs += shift
-    d.etaMs += shift
-    d.profile.forEach((p) => (p.timeMs += shift))
-    d.stations.forEach((st) => (st.etaMs += shift))
-    const e = evaluateBrief(d, mins, caps)
-    rows.push({
-      etd: new Date(d.etdMs).toISOString(),
-      verdict: e.verdict,
-      nogo: e.findings.filter((f) => f.severity === 'nogo').map((f) => `${f.id}${f.limit ? ` (${f.limit.actual})` : ''}`),
-      caution: e.findings.filter((f) => f.severity === 'caution').map((f) => f.id),
-    })
-  }
+  const rows = scanDepartures(b.data, mins, caps, hours).map(({ etdMs, evaluation: e }) => ({
+    etd: new Date(etdMs).toISOString(),
+    verdict: e.verdict,
+    nogo: e.findings.filter((f) => f.severity === 'nogo').map((f) => `${f.id}${f.limit ? ` (${f.limit.actual})` : ''}`),
+    caution: e.findings.filter((f) => f.severity === 'caution').map((f) => f.id),
+  }))
   console.log(
     JSON.stringify(
       { note: 'Only surface forecasts (TAFs) move with time here. Icing, turbulence, winds aloft, advisories, PIREPs, NOTAMs and TFRs are as of the original brief; beyond a few hours, re-brief.', rows },

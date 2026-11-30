@@ -98,6 +98,8 @@ export type Advisory = {
   validFromMs: number | null
   validToMs: number | null
   detail: string
+  /** Outline of the area, for the map. Briefs saved before the map existed have none. */
+  coords?: { lat: number; lon: number }[]
 }
 
 export type Pirep = { raw: string; urgent: boolean }
@@ -233,6 +235,9 @@ export type Finding = {
   evidence: Evidence[]
 }
 
+/** One way to reduce a risk. `atMs` is a time the page shows in local time after `label`. */
+export type Mitigation = { label: string; detail?: string; atMs?: number }
+
 export type Verdict = 'nogo' | 'caution' | 'go'
 
 export type Evaluation = { verdict: Verdict; findings: Finding[] }
@@ -240,11 +245,14 @@ export type Evaluation = { verdict: Verdict; findings: Finding[] }
 /** Written by Claude (ForeFlight path) from the findings — never from scratch. */
 export type Analysis = {
   headline: string
+  /** Short bullets, one per line (older briefs: a paragraph, split into sentences for display). */
   why: string
   whatWouldChangeIt: string
   alternatives: string[]
   /** Finding ids in the order Claude ranks them; unknown ids are ignored. */
   rankedIds: string[]
+  /** Extra options Claude adds for specific findings, keyed by finding id. Shown after the rule-based ones. */
+  mitigations?: Record<string, string[]>
   model: string
   generatedMs: number
 }

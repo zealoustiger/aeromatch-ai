@@ -30,6 +30,7 @@ export default function ProfileChart({
   cruiseAltFt,
   dep,
   dest,
+  initialLayer,
 }: {
   profile: ProfilePoint[]
   cross: CrossSection
@@ -39,6 +40,7 @@ export default function ProfileChart({
   cruiseAltFt: number
   dep: string
   dest: string
+  initialLayer?: Layer
 }) {
   const available: Layer[] = [
     ...(cross.icing ? (['icing'] as const) : []),
@@ -46,7 +48,7 @@ export default function ProfileChart({
     ...(cross.tempC ? (['temp'] as const) : []),
     ...(cross.wind ? (['wind'] as const) : []),
   ]
-  const [layer, setLayer] = useState<Layer>(available[0] ?? 'icing')
+  const [layer, setLayer] = useState<Layer>(initialLayer && available.includes(initialLayer) ? initialLayer : (available[0] ?? 'icing'))
 
   const levels = cross.levelsFt
   const terrainMax = Math.max(0, ...terrain.map((t) => t.ft))
