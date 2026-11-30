@@ -1185,3 +1185,61 @@ alter table alert_cron_runs add column if not exists swept_test_alerts int;
 alter table alert_cron_runs add column if not exists dns_spf_status text;
 alter table alert_cron_runs add column if not exists dns_dkim_status text;
 alter table alert_cron_runs add column if not exists dns_dmarc_status text;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- FLIGHT BRIEF  (migration: flight_brief_tables — APPLIED 2026-11-29)
+-- Personal route weather-risk briefs: /brief, src/lib/brief/, and
+-- scripts/flight-brief.mjs. One row of minimums per pilot, their aircraft and
+-- what each can do, and each saved brief as a normalized weather snapshot
+-- (`data`) plus an optional written summary (`analysis`). Findings are NOT
+-- stored: they are recomputed from `data` against the pilot's current minimums
+-- on every view, so editing a minimum re-scores old briefs. Strictly per-user:
+-- every policy is owner-only, so these tables are read with the cookie client.
+-- ════════════════════════════════════════════════════════════════════════
+create table if not exists flight_pilot_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  minimums jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists flight_aircraft (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  tail text not null,
+  label text,
+  caps jsonb not null default '{}'::jsonb,
+  foreflight_aircraft_id text,
+  is_default boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, tail)
+);
+
+create table if not exists flight_briefs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  source text not null check (source in ('foreflight', 'awc')),
+  dep text not null,
+  dest text not null,
+  rules text not null check (rules in ('VFR', 'IFR')),
+  cruise_alt_ft integer,
+  etd timestamptz,
+  aircraft_id uuid references flight_aircraft(id) on delete set null,
+  data jsonb not null,
+  analysis jsonb
+);
+create index if not exists flight_briefs_user_created_idx on flight_briefs (user_id, created_at desc);
+create index if not exists flight_aircraft_user_idx on flight_aircraft (user_id);
+create index if not exists flight_briefs_aircraft_idx on flight_briefs (aircraft_id);
+
+alter table flight_pilot_profiles enable row level security;
+alter table flight_aircraft enable row level security;
+alter table flight_briefs enable row level security;
+
+create policy "own flight profile" on flight_pilot_profiles
+  for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "own flight aircraft" on flight_aircraft
+  for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "own flight briefs" on flight_briefs
+  for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);

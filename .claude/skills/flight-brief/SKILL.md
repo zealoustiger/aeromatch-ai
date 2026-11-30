@@ -1,0 +1,99 @@
+---
+name: flight-brief
+description: Brief a flight for weather risk using the owner's ForeFlight connector, judge it against their saved personal minimums and aircraft capabilities, and save it to ClubHanger's /brief pages. Use when asked to "brief" a route, for "/flight-brief KSQL KTRK tomorrow 9am N2463S", "what's the biggest risk flying X to Y", or "should I fly to X on Saturday".
+---
+
+# Flight Brief
+
+Produces one saved brief at `/brief/<id>` on ClubHanger: a ranked list of rule-based
+findings plus your written summary of the single biggest risk.
+
+The split of work matters. **Fixed rules decide** the verdict and the findings
+(`src/lib/brief/rules.ts`). **You explain and rank** them. Never state weather that
+is not in the findings or their evidence, and never soften a no-go.
+
+## Inputs
+
+Parse from the request: departure, destination, departure time, and optionally
+cruise altitude, VFR/IFR, tail number and route.
+
+- Convert the departure time to an ISO instant with an offset, in the departure
+  airport's timezone. Check today's date first; do not guess it.
+- Defaults when not given: VFR, the aircraft's ForeFlight default altitude, the
+  primary aircraft, direct route.
+- If a saved ForeFlight flight plan matches (`list_flights`), brief that plan by
+  `flight_plan_id` instead of rebuilding it.
+
+## Steps
+
+1. **Aircraft.** Call ForeFlight `list_aircraft` and pick the aircraft. If the tail
+   is not in ClubHanger yet (step 3 prints a note saying so), save the
+   `list_aircraft` result to a file and run
+   `node --experimental-strip-types scripts/flight-brief.mjs sync-aircraft --file <file>`.
+
+2. **Briefing.** Call ForeFlight `generate_flight_briefing` with the endpoints,
+   `departure_time`, `cruise_altitude_ft`, `flight_rules` and `aircraft_id`. The
+   result is large and is normally written to a tool-results file; use that path.
+   If it came back inline, write the JSON to a scratch file.
+
+3. **Ingest.** From the repo root:
+
+   ```bash
+   node --experimental-strip-types --no-warnings scripts/flight-brief.mjs ingest --file <briefing file> --tail <N-number>
+   ```
+
+   This parses the briefing, adds METARs, TAFs, G-AIRMETs and SIGMETs from the
+   Aviation Weather Center, runs the rules against the saved minimums and that
+   aircraft, saves the brief and prints JSON: `id`, `url`, `verdict`, `minimums`,
+   `aircraftCaps`, `notes` and `findings` (each with `evidence`).
+
+4. **Write the analysis.** Read every finding and its evidence, then write a JSON
+   file:
+
+   ```json
+   {
+     "headline": "One line naming the single biggest risk, concrete (altitudes, place)",
+     "why": "3-5 sentences: the mechanism, how the top findings connect, and why the obvious workaround does or does not work",
+     "whatWouldChangeIt": "The specific observable changes that would flip the picture, with numbers from the pilot's minimums",
+     "alternatives": ["up to 4 short options: delay, different altitude or route, IFR, drive"],
+     "rankedIds": ["finding ids, most important first"],
+     "model": "<your model id>"
+   }
+   ```
+
+   Rules for the writing:
+   - Rank by what would actually hurt this pilot in this aircraft, not by score.
+     Group findings that share one cause (a front, a marine layer) into one story.
+   - Use only facts in the findings and evidence. Quote numbers exactly.
+   - If the verdict is `go`, say what the thinnest margin is rather than "all clear".
+   - If `notes` says defaults were used or the tail is unknown, say so in `why`.
+   - Missing data (`category: "data"`) is a risk to mention, not a pass.
+
+   Then attach it:
+
+   ```bash
+   node --experimental-strip-types --no-warnings scripts/flight-brief.mjs narrate --id <id> --file <analysis.json>
+   ```
+
+5. **Reply** with the verdict, the headline, the two or three findings that drive
+   it, and the brief's URL. State that it is a decision aid and not an official
+   briefing. Keep it short: the page has the detail.
+
+## No ForeFlight?
+
+If the ForeFlight connector is unavailable, say so, then run the free-data path
+(Aviation Weather Center + GFS; no NOTAMs, TFRs or model icing grid):
+
+```bash
+node --experimental-strip-types --no-warnings scripts/flight-brief.mjs awc --from KSQL --to KTRK --alt 9500 --rules VFR --etd 2026-12-01T09:00:00-08:00 --tail N2463S
+```
+
+Then do steps 4 and 5 the same way.
+
+## Notes
+
+- All commands accept `--email <address>`; the default owner is the first
+  `ADMIN_EMAILS` entry in `.env.local`.
+- Minimums and aircraft capabilities are edited at `/brief/settings`. Saved briefs
+  are re-scored against the current values every time they are opened.
+- Tests: `node --experimental-strip-types --test src/lib/brief/*.test.ts`.
