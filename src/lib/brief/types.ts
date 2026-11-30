@@ -233,6 +233,8 @@ export type Finding = {
   /** "Yours vs actual" when a personal limit is involved. */
   limit: { name: string; yours: string; actual: string } | null
   evidence: Evidence[]
+  /** Which briefing tab this belongs to. Set on Claude's risks; rule checks are sorted by category. */
+  section?: 'adverse' | 'wx' | 'winds' | null
 }
 
 /** One way to reduce a risk. `atMs` is a time the page shows in local time after `label`. */
@@ -242,16 +244,41 @@ export type Verdict = 'nogo' | 'caution' | 'go'
 
 export type Evaluation = { verdict: Verdict; findings: Finding[] }
 
-/** Written by Claude (ForeFlight path) from the findings — never from scratch. */
+/**
+ * One risk as judged by Claude from the full briefing. Claude decides which
+ * risks exist, how serious each is and what to do about it. `checks` names the
+ * automatic limit checks (rule finding ids) this risk accounts for, so their
+ * numbers and raw reports can be shown with it.
+ */
+export type ClaudeRisk = {
+  id: string
+  severity: Severity
+  title: string
+  where?: string | null
+  section?: 'adverse' | 'wx' | 'winds' | null
+  /** Short bullets: what, why it matters for this pilot and aircraft. */
+  bullets: string[]
+  /** Ways to reduce this risk. */
+  options: string[]
+  checks: string[]
+  /** Verbatim extracts from the briefing that no limit check carries. */
+  quotes?: Evidence[]
+}
+
+/** Written by Claude from the briefing data and the automatic limit checks. */
 export type Analysis = {
   headline: string
   /** Short bullets, one per line (older briefs: a paragraph, split into sentences for display). */
   why: string
   whatWouldChangeIt: string
   alternatives: string[]
-  /** Finding ids in the order Claude ranks them; unknown ids are ignored. */
+  /** Claude's risk list, most important first. When present, it IS the brief's risk list and sets the verdict. */
+  risks?: ClaudeRisk[]
+  /** Failed limit checks Claude judged not to be a real risk for this flight, each with its reason. */
+  setAside?: { id: string; reason: string }[]
+  /** Older briefs only: rule finding ids in Claude's order. */
   rankedIds: string[]
-  /** Extra options Claude adds for specific findings, keyed by finding id. Shown after the rule-based ones. */
+  /** Older briefs only: extra options keyed by rule finding id. */
   mitigations?: Record<string, string[]>
   model: string
   generatedMs: number

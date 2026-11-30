@@ -20,7 +20,7 @@ const data: BriefData = {
 
 test('chat context carries the verdict, the findings and the raw data they came from', () => {
   const ctx = buildChatContext(data, DEFAULT_MINIMUMS, DEFAULT_CAPS, null)
-  assert.match(ctx, /RULE VERDICT: NOGO/)
+  assert.match(ctx, /VERDICT ON THE PAGE: NOGO \(from automatic limit checks/)
   assert.match(ctx, /icing forecast on your flight path/i)
   assert.match(ctx, /Landing with 40 minutes of fuel/)
   assert.match(ctx, /ICING SEVERITY 0-4/)
@@ -35,9 +35,26 @@ test('chat context includes the earlier written summary when there is one', () =
   const ctx = buildChatContext(data, DEFAULT_MINIMUMS, DEFAULT_CAPS, {
     headline: 'Icing at cruise', why: 'Because.', whatWouldChangeIt: 'A higher freezing level.', alternatives: [], rankedIds: [], model: 'x', generatedMs: 1,
   })
-  assert.match(ctx, /EARLIER WRITTEN SUMMARY: Icing at cruise/)
+  assert.match(ctx, /SAVED SUMMARY: Icing at cruise/)
 })
 
-test('chat instructions forbid softening a no-go', () => {
-  assert.match(CHAT_INSTRUCTIONS, /do not soften a no-go/)
+test('chat instructions never let Claude declare a flight safe', () => {
+  assert.match(CHAT_INSTRUCTIONS, /Never declare a flight safe/)
+})
+
+test('with a Claude assessment, the context leads with its risks and still lists every limit check', () => {
+  const ctx = buildChatContext(data, DEFAULT_MINIMUMS, DEFAULT_CAPS, {
+    headline: 'Ice', why: 'x', whatWouldChangeIt: 'y', alternatives: [], rankedIds: [], model: 'x', generatedMs: 1,
+    risks: [{ id: 'ice-over-the-ridge', severity: 'nogo', title: 'Ice over the ridge', bullets: ['Moderate ice at cruise.'], options: ['Go tomorrow'], checks: ['icing-path'] }],
+  })
+  assert.match(ctx, /VERDICT ON THE PAGE: NOGO \(from Claude's saved analysis\)/)
+  assert.match(ctx, /id=ice-over-the-ridge \[nogo\]/)
+  assert.match(ctx, /options: Go tomorrow/)
+  assert.match(ctx, /check=fuel \[nogo\]/)
+})
+
+test('the raw-material form leaves out any earlier verdict so a fresh analysis is not anchored on it', () => {
+  const ctx = buildChatContext(data, DEFAULT_MINIMUMS, DEFAULT_CAPS, null, false)
+  assert.doesNotMatch(ctx, /VERDICT ON THE PAGE/)
+  assert.match(ctx, /LIMIT CHECKS/)
 })

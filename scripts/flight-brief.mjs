@@ -13,9 +13,14 @@
 //       rules against the owner's minimums + that aircraft, save the brief and
 //       print the findings as JSON for Claude to rank and explain.
 //
+//   material --id <brief id>
+//       Print everything Claude needs to judge the flight: the full brief
+//       (stations, grids, advisories, PIREPs, NOTAMs) and the limit checks.
+//
 //   narrate --id <brief id> --file <analysis.json>
-//       Attach Claude's written analysis (headline / why / whatWouldChangeIt /
-//       alternatives / rankedIds) to a saved brief.
+//       Save Claude's assessment: the risk list (which sets the verdict), the
+//       options under each risk and the summary. Rejected if a failed limit
+//       check is neither covered by a risk nor set aside with a reason.
 //
 //   awc --from KSQL --to KTRK --alt 9500 [--rules VFR] [--etd ISO] [--tail N123AB]
 //       Free-data brief with no ForeFlight (same thing the web form does).
@@ -47,6 +52,7 @@ import { createClient } from '@supabase/supabase-js'
 import { buildFromAwc, buildFromForeflight } from '../src/lib/brief/build.ts'
 import { evaluateBrief, withDefaults } from '../src/lib/brief/rules.ts'
 import { scanDepartures } from '../src/lib/brief/scan.ts'
+import { parseAssessment, unaccounted } from '../src/lib/brief/assess.ts'
 import { DEFAULT_CAPS, DEFAULT_MINIMUMS } from '../src/lib/brief/types.ts'
 import { buildChatContext, CHAT_INSTRUCTIONS } from '../src/lib/brief/chatContext.ts'
 
@@ -116,6 +122,16 @@ async function save(userId, data, aircraft) {
     .single()
   if (error) fail(`could not save the brief: ${error.message}`)
   return row.id
+}
+
+async function loadBrief(id) {
+  const { data: b } = await db.from('flight_briefs').select('data, user_id, aircraft_id').eq('id', id).maybeSingle()
+  if (!b) fail(`brief ${id} not found`)
+  const [{ data: prof }, { data: ac }] = await Promise.all([
+    db.from('flight_pilot_profiles').select('minimums').eq('user_id', b.user_id).maybeSingle(),
+    b.aircraft_id ? db.from('flight_aircraft').select('caps').eq('id', b.aircraft_id).maybeSingle() : Promise.resolve({ data: null }),
+  ])
+  return { data: b.data, mins: withDefaults(DEFAULT_MINIMUMS, prof?.minimums), caps: withDefaults(DEFAULT_CAPS, ac?.caps) }
 }
 
 function report(id, data, ctx) {
@@ -210,25 +226,43 @@ if (command === 'ingest') {
     aircraftLabel: ctx.aircraft ? `${ctx.aircraft.tail}${ctx.aircraft.label ? ` · ${ctx.aircraft.label}` : ''}` : null,
   })
   report(await save(userId, data, ctx.aircraft), data, ctx)
+} else if (command === 'material') {
+  // Everything Claude needs to judge the flight: the full brief context plus the automatic limit checks.
+  const id = flag('id')
+  if (!id) fail('--id is required')
+  const b = await loadBrief(id)
+  console.log(buildChatContext(b.data, b.mins, b.caps, null, false))
 } else if (command === 'narrate') {
   const id = flag('id')
   if (!id) fail('--id is required')
   const a = JSON.parse(readInput())
   for (const k of ['headline', 'why', 'whatWouldChangeIt']) if (typeof a[k] !== 'string' || !a[k].trim()) fail(`analysis.${k} must be a non-empty string`)
+  let assessment
+  try {
+    assessment = parseAssessment(a)
+  } catch (e) {
+    fail(e.message)
+  }
+  // Claude decides the risks, but may not silently skip a failed limit check.
+  const b = await loadBrief(id)
+  const checks = evaluateBrief(b.data, b.mins, b.caps).findings
+  const known = new Set(checks.map((c) => c.id))
+  const unknown = [...assessment.risks.flatMap((r) => r.checks), ...assessment.setAside.map((x) => x.id)].filter((c) => !known.has(c))
+  if (unknown.length) fail(`these are not limit check ids for this brief: ${[...new Set(unknown)].join(', ')}. Valid ids: ${[...known].join(', ') || '(none)'}`)
+  const missed = unaccounted(assessment, checks)
+  if (missed.length) {
+    fail(
+      `every failed limit check must be listed in a risk's "checks" or in "setAside" with a reason. Not accounted for: ${missed.map((c) => `${c.id} [${c.severity}] ${c.title}`).join('; ')}`
+    )
+  }
   const analysis = {
     headline: a.headline.trim(),
     why: a.why.trim(),
     whatWouldChangeIt: a.whatWouldChangeIt.trim(),
     alternatives: Array.isArray(a.alternatives) ? a.alternatives.filter((x) => typeof x === 'string').slice(0, 5) : [],
-    rankedIds: Array.isArray(a.rankedIds) ? a.rankedIds.filter((x) => typeof x === 'string') : [],
-    mitigations:
-      a.mitigations && typeof a.mitigations === 'object' && !Array.isArray(a.mitigations)
-        ? Object.fromEntries(
-            Object.entries(a.mitigations)
-              .filter(([, v]) => Array.isArray(v))
-              .map(([k, v]) => [k, v.filter((x) => typeof x === 'string').slice(0, 3)])
-          )
-        : undefined,
+    risks: assessment.risks,
+    setAside: assessment.setAside,
+    rankedIds: [],
     model: typeof a.model === 'string' ? a.model : 'claude',
     generatedMs: Date.now(),
   }
@@ -368,5 +402,5 @@ if (command === 'ingest') {
   await finishJob(id, {})
   console.log(JSON.stringify({ ok: true, id }))
 } else {
-  fail('usage: flight-brief.mjs <sync-aircraft|sync-flights|ingest|narrate|awc|scan|jobs|job-start|job-fail|chat-context|chat-reply> [flags] — see the header of this file')
+  fail('usage: flight-brief.mjs <sync-aircraft|sync-flights|ingest|material|narrate|awc|scan|jobs|job-start|job-fail|chat-context|chat-reply> [flags] — see the header of this file')
 }

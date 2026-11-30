@@ -10,6 +10,7 @@ import type { Analysis, BriefData, Finding, Mitigation, Severity } from '@/lib/b
 import { scanDepartures } from '@/lib/brief/scan'
 import { mitigationsFor } from '@/lib/brief/mitigations'
 import { toBullets } from '@/lib/brief/text'
+import { resolveAssessment } from '@/lib/brief/assess'
 import { bearingTrue, windComponents } from '@/lib/brief/geo'
 import { CAT_STYLE, SEVERITY_STYLE, VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import ProfileChart from '@/components/brief/ProfileChart'
@@ -36,13 +37,14 @@ type TabId = 'risks' | 'map' | 'adverse' | 'surface' | 'wx' | 'winds'
 
 /** Which briefing section a finding belongs to, besides the Risks tab. */
 function tabOf(f: Finding): TabId | null {
+  if (f.section !== undefined) return f.section
   if (f.category === 'wind' || f.id === 'mountain-wind' || f.id === 'headwind' || f.id === 'airmet-llws' || f.id === 'airmet-sfc-wind') return 'winds'
   if (f.category === 'ceiling-vis' || /^(wx-missing|no-forecast|no-taf)-/.test(f.id)) return 'wx'
   if (['convective', 'icing', 'turbulence', 'airspace'].includes(f.category) || /^(airmet|sigmet|pireps|tfr|notam)-?/.test(f.id)) return 'adverse'
   return null
 }
 
-function Options({ items, extra }: { items: Mitigation[]; extra: string[] }) {
+function Options({ items, extra, byClaude }: { items: Mitigation[]; extra: string[]; byClaude: boolean }) {
   if (items.length + extra.length === 0) return null
   return (
     <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
@@ -67,7 +69,7 @@ function Options({ items, extra }: { items: Mitigation[]; extra: string[] }) {
         ))}
         {extra.map((t, i) => (
           <li key={`x${i}`}>
-            {t} <Sparkles className="inline h-3 w-3 text-sky-600" aria-label="Added by Claude" />
+            {t} {!byClaude && <Sparkles className="inline h-3 w-3 text-sky-600" aria-label="Added by Claude" />}
           </li>
         ))}
       </ul>
@@ -75,7 +77,7 @@ function Options({ items, extra }: { items: Mitigation[]; extra: string[] }) {
   )
 }
 
-function FindingCard({ f, rank, open, options, extra }: { f: Finding; rank: number; open: boolean; options: Mitigation[]; extra: string[] }) {
+function FindingCard({ f, rank, open, options, extra, byClaude }: { f: Finding; rank: number; open: boolean; options: Mitigation[]; extra: string[]; byClaude: boolean }) {
   const s = SEVERITY_STYLE[f.severity]
   return (
     <details id={`finding-${f.id}`} className={`group scroll-mt-32 rounded-xl border border-l-4 border-slate-200 bg-white transition-shadow ${s.bar}`} open={open}>
@@ -93,11 +95,11 @@ function FindingCard({ f, rank, open, options, extra }: { f: Finding; rank: numb
       </summary>
       <div className="space-y-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-700 sm:pl-12">
         <ul className="list-disc space-y-1 pl-5">
-          {toBullets(f.detail, 4).map((b, i) => (
+          {toBullets(f.detail, 5).map((b, i) => (
             <li key={i}>{b}</li>
           ))}
         </ul>
-        <Options items={options} extra={extra} />
+        <Options items={options} extra={extra} byClaude={byClaude} />
         <AskAboutButton label={f.title} className="sm:hidden" />
         {f.evidence.length > 0 && (
           <details>
@@ -160,16 +162,12 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
   const caps = aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)
   // Hour 0 of the scan is the brief as planned; the later hours tell each risk whether waiting helps.
   const scan = scanDepartures(d, ctx.minimums, caps, 24)
-  const { verdict, findings } = scan[0].evaluation
-
-  // Claude's ranking, when present, orders the findings; anything it didn't mention keeps its score order.
-  const ranked = brief.analysis?.rankedIds ?? []
-  const ordered = [...findings].sort((a, b) => {
-    const ia = ranked.indexOf(a.id)
-    const ib = ranked.indexOf(b.id)
-    if (ia >= 0 || ib >= 0) return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
-    return b.score - a.score
-  })
+  // Claude's assessment, when the brief has one, decides the risks and the verdict.
+  // The rule findings are then only limit checks it had to account for.
+  const assessed = resolveAssessment(brief.analysis, scan[0].evaluation)
+  const byClaude = assessed.by === 'claude'
+  const { verdict, risks: ordered } = assessed
+  const findings = ordered
   const top = ordered[0]
   const style = VERDICT_STYLE[verdict]
   const counts = (s: Severity) => findings.filter((f) => f.severity === s).length
@@ -222,6 +220,20 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
   const panels: Record<TabId, React.ReactNode> = {
     risks: (
       <section>
+        {assessed.unaccounted.length > 0 && (
+          <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p className="font-semibold">Not covered by Claude’s analysis</p>
+            <p className="mt-0.5">These limit checks fail now but were not part of the analysis, usually because your minimums or aircraft changed since. Re-run the brief.</p>
+            <ul className="mt-1.5 list-disc pl-5">
+              {assessed.unaccounted.map((c) => (
+                <li key={c.id}>
+                  {c.title}
+                  {c.limit ? `: ${c.limit.actual} against your ${c.limit.yours}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="space-y-2">
           {ordered.length === 0 && <p className={`${card} text-sm text-slate-600`}>Nothing was flagged.</p>}
           {ordered.map((f, i) => (
@@ -230,13 +242,28 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
               f={f}
               rank={i + 1}
               open={f.severity !== 'info' && i < 3}
-              options={mitigationsFor(f, d, ctx.minimums, caps, scan)}
-              extra={brief.analysis?.mitigations?.[f.id] ?? []}
+              options={byClaude ? [] : mitigationsFor(f, d, ctx.minimums, caps, scan)}
+              extra={byClaude ? (assessed.options[f.id] ?? []) : (brief.analysis?.mitigations?.[f.id] ?? [])}
+              byClaude={byClaude}
             />
           ))}
         </div>
+        {assessed.setAside.length > 0 && (
+          <details className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-medium text-slate-700">Limit checks Claude set aside ({assessed.setAside.length})</summary>
+            <ul className="mt-2 space-y-1.5 text-slate-600">
+              {assessed.setAside.map(({ check, reason }) => (
+                <li key={check.id}>
+                  <span className="font-medium text-slate-800">{check.title}.</span> {reason}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <p className="mt-3 text-xs text-slate-500">
-          Options are generated by fixed rules from this brief’s data and your limits. “Wait” options re-score the flight at each later hour using airport forecasts only.
+          {byClaude
+            ? 'Risks, severities and options are Claude’s judgment from the full briefing, your minimums and the aircraft’s limits. The numbers and raw reports come from automatic limit checks.'
+            : 'No Claude analysis on this brief: these are automatic limit checks. “Wait” options re-score the flight at each later hour using airport forecasts only.'}
         </p>
       </section>
     ),
@@ -546,9 +573,9 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
           <span className="text-sm text-slate-600">
             {counts('nogo')} no-go · {counts('caution')} caution · {counts('info')} FYI
           </span>
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-slate-500" title={brief.analysis ? 'Summary written by Claude from the rule findings. The verdict and risks are computed by fixed rules.' : 'Computed by fixed rules from the data below. No AI summary on this brief.'}>
-            {brief.analysis ? <Sparkles className="h-3.5 w-3.5" /> : <ListChecks className="h-3.5 w-3.5" />}
-            {brief.analysis ? 'Rules decide, Claude summarizes' : 'Rules only'}
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-slate-500">
+            {byClaude ? <Sparkles className="h-3.5 w-3.5" /> : <ListChecks className="h-3.5 w-3.5" />}
+            {byClaude ? `Analysis by Claude from the ${brief.source === 'foreflight' ? 'ForeFlight briefing' : 'weather data'}` : brief.analysis ? 'Limit checks, summarized by Claude' : 'Automatic limit checks only'}
           </span>
         </div>
         <h2 className="mt-3 text-xl font-bold text-slate-900">{brief.analysis?.headline ?? top?.title ?? 'Nothing flagged against your limits'}</h2>

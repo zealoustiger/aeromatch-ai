@@ -5,6 +5,7 @@
  */
 import type { AircraftCaps, Analysis, BriefData, Minimums } from './types.ts'
 import { evaluateBrief, wxAt } from './rules.ts'
+import { resolveAssessment } from './assess.ts'
 
 const z = (ms: number) => new Date(ms).toISOString().replace(/:\d\d\.\d+Z$/, 'Z')
 const grid = (title: string, d: BriefData, cells: (string | number | null)[][] | undefined) =>
@@ -14,8 +15,10 @@ const grid = (title: string, d: BriefData, cells: (string | number | null)[][] |
         .concat(cells.map((row, s) => `${`${Math.round(d.cross.segments[s].fromNm)}-${Math.round(d.cross.segments[s].toNm)}`.padEnd(12)} ${row.map((v) => String(v ?? '-').padStart(8)).join('')}`))
         .join('\n') + '\n\n'
 
-export function buildChatContext(d: BriefData, mins: Minimums, caps: AircraftCaps, analysis: Analysis | null): string {
-  const { verdict, findings } = evaluateBrief(d, mins, caps)
+/** `includeAssessment: false` gives the raw material only, for writing a fresh analysis. */
+export function buildChatContext(d: BriefData, mins: Minimums, caps: AircraftCaps, analysis: Analysis | null, includeAssessment = true): string {
+  const evaluation = evaluateBrief(d, mins, caps)
+  const assessed = resolveAssessment(analysis, evaluation)
   const terrainMax = Math.max(0, ...d.terrain.spans.map((t) => t.ft))
   const out: string[] = []
   out.push(
@@ -26,16 +29,28 @@ export function buildChatContext(d: BriefData, mins: Minimums, caps: AircraftCap
     '',
     `PILOT MINIMUMS: ${JSON.stringify(mins)}`,
     `AIRCRAFT CAPABILITIES: ${JSON.stringify(caps)}`,
-    '',
-    `RULE VERDICT: ${verdict.toUpperCase()}`,
-    'FINDINGS (computed by fixed rules, most serious first):'
+    ''
   )
-  findings.forEach((f, i) => {
-    out.push(`${i + 1}. id=${f.id} [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ''} — ${f.detail}${f.limit ? ` | limit ${f.limit.name}: yours ${f.limit.yours}, this flight ${f.limit.actual}` : ''}`)
+  if (includeAssessment) {
+    out.push(
+      `VERDICT ON THE PAGE: ${assessed.verdict.toUpperCase()} (${assessed.by === 'claude' ? "from Claude's saved analysis" : 'from automatic limit checks; no Claude analysis on this brief'})`,
+      'FINDINGS (the risks shown on the page, most serious first):'
+    )
+    assessed.risks.forEach((f, i) => {
+      out.push(`${i + 1}. id=${f.id} [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ''} — ${f.detail.replace(/\n/g, ' ')}`)
+      const opts = assessed.options[f.id]
+      if (opts?.length) out.push(`   options: ${opts.join(' | ')}`)
+    })
+    if (!assessed.risks.length) out.push('(none)')
+    if (analysis) out.push('', `SAVED SUMMARY: ${analysis.headline} — ${analysis.why.replace(/\n/g, ' ')} What would change it: ${analysis.whatWouldChangeIt.replace(/\n/g, ' ')}`)
+    out.push('')
+  }
+  out.push('LIMIT CHECKS (arithmetic against the minimums and aircraft limits; failed ones first):')
+  evaluation.findings.forEach((f) => {
+    out.push(`- check=${f.id} [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ''} — ${f.detail}${f.limit ? ` | limit ${f.limit.name}: yours ${f.limit.yours}, this flight ${f.limit.actual}` : ''}`)
     f.evidence.slice(0, 4).forEach((e) => out.push(`   ${e.label}: ${e.raw.slice(0, 600)}`))
   })
-  if (!findings.length) out.push('(none)')
-  if (analysis) out.push('', `EARLIER WRITTEN SUMMARY: ${analysis.headline} — ${analysis.why} What would change it: ${analysis.whatWouldChangeIt}`)
+  if (!evaluation.findings.length) out.push('(none failed)')
 
   out.push('', 'STATIONS ALONG ROUTE (along NM, off-track NM, now, forecast when passing):')
   for (const s of d.stations.filter((x) => x.role !== 'enroute' || x.offNm <= 25)) {
@@ -74,7 +89,7 @@ export function buildChatContext(d: BriefData, mins: Minimums, caps: AircraftCap
 /** How Claude should answer questions asked from the brief page. */
 export const CHAT_INSTRUCTIONS = `You are answering a pilot's question about one saved flight brief on ClubHanger.
 - Ground every weather or flight fact in the brief context. If the context does not contain it, say so; you may fetch fresh data with ForeFlight tools if they are available, and say that you did and when.
-- The rule verdict and findings are fixed. Explain, compare and reason about them; do not soften a no-go or declare a flight safe.
+- The verdict and FINDINGS are what the page shows, from the saved analysis. Explain and reason about them. If data in the context contradicts one, say so plainly instead of defending it. Never declare a flight safe.
 - Be direct and brief: a few sentences or a short list. Use the pilot's own minimums and aircraft limits when they matter.
 - This is a decision aid, not an official briefing. The pilot in command decides. Do not repeat that disclaimer in every answer.
 - Plain text only, no markdown headers or tables.

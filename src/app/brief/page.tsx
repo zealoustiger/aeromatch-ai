@@ -4,6 +4,7 @@ import { CloudSun, Settings, LogIn, ArrowRight } from 'lucide-react'
 import { SITE_NAME } from '@/lib/seo'
 import { getPilotContext, getRecentJobs } from '@/lib/brief/server'
 import { evaluateBrief, withDefaults } from '@/lib/brief/rules'
+import { resolveAssessment } from '@/lib/brief/assess'
 import { DEFAULT_CAPS } from '@/lib/brief/types'
 import type { Analysis, BriefData } from '@/lib/brief/types'
 import { VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
@@ -106,7 +107,7 @@ export default async function BriefHomePage({ searchParams }: { searchParams: Pr
           <ul className="mt-3 space-y-3">
             {briefs.map((b) => {
               const aircraft = ctx.aircraft.find((a) => a.id === b.aircraft_id)
-              const { verdict, findings } = evaluateBrief(b.data, ctx.minimums, aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null))
+              const { verdict, risks: findings } = resolveAssessment(b.analysis ?? null, evaluateBrief(b.data, ctx.minimums, aircraft?.caps ?? withDefaults(DEFAULT_CAPS, null)))
               const top = findings[0]
               const style = VERDICT_STYLE[verdict]
               return (

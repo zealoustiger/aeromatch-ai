@@ -5,12 +5,20 @@ description: Brief a flight for weather risk using the owner's ForeFlight connec
 
 # Flight Brief
 
-Produces one saved brief at `/brief/<id>` on ClubHanger: a ranked list of rule-based
-findings plus your written summary of the single biggest risk.
+Produces one saved brief at `/brief/<id>` on ClubHanger: your assessment of the
+flight's risks, each with options, plus a short summary of the biggest one.
 
-The split of work matters. **Fixed rules decide** the verdict and the findings
-(`src/lib/brief/rules.ts`). **You explain and rank** them. Never state weather that
-is not in the findings or their evidence, and never soften a no-go.
+**You decide the risks.** You read the whole briefing and judge which risks
+exist, how serious each is for this pilot in this aircraft, and what to do about
+them. Your risk list is what the page shows, and its worst severity is the
+verdict.
+
+The code also runs **limit checks** (`src/lib/brief/rules.ts`): arithmetic
+against the pilot's saved minimums and the aircraft's limits. They are input to
+you, not the answer. You must account for every failed one, either inside a risk
+or set aside with a reason. You are expected to find risks no check covers.
+
+Never state weather that is not in the material, and never call a flight safe.
 
 ## Inputs
 
@@ -43,51 +51,90 @@ cruise altitude, VFR/IFR, tail number and route.
    ```
 
    This parses the briefing, adds METARs, TAFs, G-AIRMETs and SIGMETs from the
-   Aviation Weather Center, runs the rules against the saved minimums and that
-   aircraft, saves the brief and prints JSON: `id`, `url`, `verdict`, `minimums`,
-   `aircraftCaps`, `notes` and `findings` (each with `evidence`).
+   Aviation Weather Center, runs the limit checks against the saved minimums and
+   that aircraft, saves the brief and prints JSON: `id`, `url`, `notes`,
+   `minimums`, `aircraftCaps`, and the limit checks as `verdict` and `findings`.
+   That verdict is the checks' alone. Yours comes from step 4.
 
-4. **Write the analysis.** Read every finding and its evidence, then write a JSON
-   file:
+4. **Assess the flight.** Get the full material:
+
+   ```bash
+   node --experimental-strip-types --no-warnings scripts/flight-brief.mjs material --id <id>
+   ```
+
+   It prints the flight, the pilot's minimums, the aircraft's capabilities, the
+   limit checks (`check=<id>`), every station's METAR and TAF, the icing,
+   turbulence, temperature and wind grids, terrain, advisories, PIREPs, TFRs,
+   NOTAMs and data gaps. Read all of it, not just the checks. Then run the
+   hour-by-hour re-score, which you need for any "wait" option:
+
+   ```bash
+   node --experimental-strip-types --no-warnings scripts/flight-brief.mjs scan --id <id>
+   ```
+
+   Write a JSON file:
 
    ```json
    {
      "headline": "One short line naming the single biggest risk, concrete (altitudes, place)",
-     "why": "2 or 3 bullets, one per line, each under 20 words: the mechanism, then why the obvious workaround does or does not work",
-     "whatWouldChangeIt": "1 or 2 bullets, one per line: the observable change that would flip it, with numbers from the pilot's minimums",
-     "alternatives": ["up to 3 options, a few words each: delay, different altitude or route, IFR, drive"],
-     "mitigations": { "<finding id>": ["optional: up to 2 short options for that risk that the page's rule-based options would miss"] },
-     "rankedIds": ["finding ids, most important first"],
+     "why": "2 or 3 bullets, one per line, each under 20 words",
+     "whatWouldChangeIt": "1 or 2 bullets, one per line, with numbers from the pilot's minimums",
+     "alternatives": ["up to 3 options for the flight as a whole, a few words each"],
+     "risks": [
+       {
+         "id": "short-slug",
+         "severity": "nogo | caution | info",
+         "title": "Concrete, with the number and the place",
+         "where": "KLVK, or 40-90 NM, or null",
+         "section": "adverse | wx | winds | null",
+         "bullets": ["2 to 4 short bullets: what it is, why it matters for this pilot and aircraft"],
+         "options": ["2 to 4 ways to reduce this risk, most useful first"],
+         "checks": ["ids of the limit checks this risk accounts for"],
+         "quotes": [{ "label": "KSCK TAF", "raw": "verbatim text from the material, only if no listed check carries it" }]
+       }
+     ],
+     "setAside": [{ "id": "<check id>", "reason": "why this failed check is not a real risk on this flight" }],
      "model": "<your model id>"
    }
    ```
 
-   Rules for the writing:
-   - Short beats complete. The page shows `why` as bullets and the pilot reads it
-     in seconds; the detail lives in each risk. No sentence over 20 words.
-   - The page already lists rule-based options under every risk (wait, file IFR,
-     nearby VFR airports, smoother altitude). Use `mitigations` only to add
-     something specific those rules cannot know, grounded in the evidence. Omit it
-     otherwise.
-   - Rank by what would actually hurt this pilot in this aircraft, not by score.
-     Group findings that share one cause (a front, a marine layer) into one story.
-   - Use only facts in the findings and evidence. Quote numbers exactly.
-   - If the verdict is `go`, say what the thinnest margin is rather than "all clear".
-   - If `notes` says defaults were used or the tail is unknown, say so in `why`.
-   - Missing data (`category: "data"`) is a risk to mention, not a pass.
-   - Before saying when a no-go clears, run
-     `node --experimental-strip-types --no-warnings scripts/flight-brief.mjs scan --id <id>`.
-     It re-scores the brief at each later departure hour. Reading one TAF by eye
-     misses the other airport: a wind shift that fixes the destination can break
-     the departure. Quote the first hour the scan shows clear, and its caveat.
+   How to judge:
+   - List risks most important first. That order is the page's ranking.
+   - `nogo` means this pilot should not make this flight as planned. Use it when
+     a personal minimum or aircraft limit is broken, or when the hazard is one a
+     prudent pilot would not accept (convective SIGMET on the route, icing with
+     no ice protection). A broken personal minimum is a no-go unless you set the
+     check aside with a concrete reason from the data.
+   - Group checks that share one cause (a front, a marine layer) into one risk and
+     list all their ids in `checks`. The page shows their numbers and raw reports
+     under your risk, so do not retype METARs or TAFs.
+   - Look for what the checks cannot see: trends across stations, a TAF that
+     disagrees with the METAR, a tight temperature and dew point spread, forecasts
+     about to expire, a hazard just off the route, several marginal items that add
+     up. Add those as risks with `checks: []` and a `quotes` entry as evidence.
+   - Options must be specific and true. For any "wait" or "leave earlier" option
+     quote the scan: the first hour that risk clears and what the flight as a
+     whole scores then. A wind shift that fixes one airport can break the other.
+     Name alternates only if the material shows their forecast.
+   - `section` puts the risk on a tab: `adverse` for SIGMETs, AIRMETs, icing,
+     turbulence, PIREPs, TFRs and NOTAMs; `wx` for ceilings and visibility;
+     `winds` for surface wind and winds aloft.
+   - Short beats complete. No sentence over 20 words.
+   - Missing data is a risk to list, never a pass. If `notes` from ingest says
+     defaults were used or the tail is unknown, say so in `why`.
+   - If nothing is a no-go or caution, say what the thinnest margin is as an
+     `info` risk rather than leaving the list empty.
 
-   Then attach it:
+   Save it:
 
    ```bash
    node --experimental-strip-types --no-warnings scripts/flight-brief.mjs narrate --id <id> --file <analysis.json>
    ```
 
-5. **Reply** with the verdict, the headline, the two or three findings that drive
+   If it is rejected for an unaccounted limit check, add that check id to the
+   right risk's `checks`, or to `setAside` with a real reason, and save again.
+
+5. **Reply** with your verdict, the headline, the two or three risks that drive
    it, and the brief's URL. State that it is a decision aid and not an official
    briefing. Keep it short: the page has the detail.
 
