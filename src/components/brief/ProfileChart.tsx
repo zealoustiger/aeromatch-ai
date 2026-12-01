@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CrossSection, ProfilePoint, TerrainSpan } from '@/lib/brief/types'
 
 type Layer = 'icing' | 'turb' | 'temp' | 'wind'
@@ -49,6 +49,18 @@ export default function ProfileChart({
     ...(cross.wind ? (['wind'] as const) : []),
   ]
   const [layer, setLayer] = useState<Layer>(initialLayer && available.includes(initialLayer) ? initialLayer : (available[0] ?? 'icing'))
+
+  // A summary bullet can ask for one layer ("View icing by altitude").
+  useEffect(() => {
+    const on = (e: Event) => {
+      const want = (e as CustomEvent<string>).detail as Layer
+      if (available.includes(want)) setLayer(want)
+    }
+    window.addEventListener('brief:layer', on)
+    return () => window.removeEventListener('brief:layer', on)
+    // `available` is derived from `cross`, which is fixed for a rendered brief.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cross])
 
   const levels = cross.levelsFt
   const terrainMax = Math.max(0, ...terrain.map((t) => t.ft))

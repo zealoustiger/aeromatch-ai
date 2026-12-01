@@ -811,10 +811,18 @@ export function evaluateBrief(data: BriefData, mins: Minimums, caps: AircraftCap
   if (data.fuel?.landingMin != null) {
     const land = data.fuel.landingMin
     const lim = { name: 'Fuel reserve at landing', yours: `${mins.minFuelReserveMin} min`, actual: `${Math.round(land)} min` }
-    if (land < mins.minFuelReserveMin) {
-      add({ id: 'fuel', category: 'fuel', severity: 'nogo', score: 80, title: `Landing with ${Math.round(land)} minutes of fuel`, detail: `Your reserve minimum is ${mins.minFuelReserveMin} minutes. This uses the fuel load in the ForeFlight plan.`, limit: lim })
-    } else if (land < mins.minFuelReserveMin + 15) {
-      add({ id: 'fuel', category: 'fuel', severity: 'caution', score: 44, title: `Landing fuel is within 15 minutes of your reserve`, detail: `Planned ${Math.round(land)} minutes at landing against a ${mins.minFuelReserveMin}-minute minimum.`, limit: lim })
+    // Fuel is never a reason not to go: the pilot can always fill the tanks. So a
+    // thin margin in the ForeFlight plan's fuel load is only a note to fill up.
+    if (land < mins.minFuelReserveMin + 15) {
+      add({
+        id: 'fuel',
+        category: 'fuel',
+        severity: 'info',
+        score: 25,
+        title: `Fill the tanks: the ForeFlight plan's fuel lands with ${Math.round(land)} minutes`,
+        detail: `Your reserve minimum is ${mins.minFuelReserveMin} minutes. This is the fuel load saved in the ForeFlight plan, not what the aircraft can carry.`,
+        limit: lim,
+      })
     }
   }
   if (data.avgWindComponentKt != null && data.avgWindComponentKt <= -25) {

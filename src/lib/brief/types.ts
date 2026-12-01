@@ -265,6 +265,13 @@ export type ClaudeRisk = {
   quotes?: Evidence[]
 }
 
+/**
+ * Where a summary bullet's data lives on the brief page: a tab, one layer of
+ * the route profile, or one risk (`risk:<id>`).
+ */
+export const SUMMARY_VIEWS = ['map', 'profile-icing', 'profile-turb', 'profile-temp', 'profile-wind', 'adverse', 'surface', 'wx', 'winds'] as const
+export type SummaryPoint = { text: string; view?: string | null; change?: string | null }
+
 /** Written by Claude from the briefing data and the automatic limit checks. */
 export type Analysis = {
   headline: string
@@ -272,6 +279,11 @@ export type Analysis = {
   why: string
   whatWouldChangeIt: string
   alternatives: string[]
+  /**
+   * The summary as bullets. Each one can point at the data behind it (`view`)
+   * and says, in the same line, what would change it or what to do about it.
+   */
+  summary?: SummaryPoint[]
   /** Claude's risk list, most important first. When present, it IS the brief's risk list and sets the verdict. */
   risks?: ClaudeRisk[]
   /** Failed limit checks Claude judged not to be a real risk for this flight, each with its reason. */

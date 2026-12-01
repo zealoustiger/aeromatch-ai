@@ -161,9 +161,10 @@ test('cruise above the service ceiling and high cruise without oxygen are no-gos
   assert.ok(got.includes('oxygen'))
 })
 
-test('landing fuel under the personal reserve is a no-go', () => {
-  const d = brief({ fuel: { tripMin: 60, landingMin: 40, finalReserveMin: 45 } })
-  assert.equal(run(d).findings.find((x) => x.id === 'fuel')?.severity, 'nogo')
+test('thin fuel in the ForeFlight plan is only a note to fill the tanks, never a no-go', () => {
+  const r = run(brief({ fuel: { tripMin: 60, landingMin: 40, finalReserveMin: 45 } }))
+  assert.equal(r.findings.find((x) => x.id === 'fuel')?.severity, 'info')
+  assert.equal(r.verdict, 'go')
 })
 
 test('an active convective SIGMET is a no-go; one that lapsed hours before departure is a caution', () => {

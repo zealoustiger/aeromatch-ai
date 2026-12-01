@@ -34,6 +34,61 @@ export function showFinding(id: string) {
   }, 80)
 }
 
+const VIEW_LABEL: Record<string, string> = {
+  map: 'View map',
+  'profile-icing': 'View icing by altitude',
+  'profile-turb': 'View turbulence by altitude',
+  'profile-temp': 'View temperatures by altitude',
+  'profile-wind': 'View winds by altitude',
+  adverse: 'View advisories and NOTAMs',
+  surface: 'View surface chart',
+  wx: 'View METARs and TAFs',
+  winds: 'View winds',
+}
+
+/** Open the part of the page a summary bullet is about: a tab, one layer of the route profile, or one risk. */
+export function showData(view: string) {
+  if (view.startsWith('risk:')) return showFinding(view.slice(5))
+  if (view.startsWith('profile-')) {
+    openBriefTab('map')
+    // Let the tab paint, then switch the profile to that layer and bring it into view.
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('brief:layer', { detail: view.slice(8) }))
+      // Instant, not smooth: the map above is still loading and a smooth scroll gets cut short.
+      document.getElementById('route-profile')?.scrollIntoView({ block: 'start' })
+    }, 200)
+    return
+  }
+  openBriefTab(view)
+  window.setTimeout(() => document.querySelector('[role=tablist]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80)
+}
+
+/**
+ * The summary: each bullet states one thing, links to the data behind it, and
+ * carries what would change it or what to do about it on the same line.
+ */
+export function SummaryBullets({ points }: { points: { text: string; view?: string | null; change?: string | null }[] }) {
+  return (
+    <ul className="mt-2 max-w-3xl list-disc space-y-2 pl-5 text-slate-700">
+      {points.map((p, i) => (
+        <li key={i}>
+          {p.text}{' '}
+          {p.view && (
+            <button type="button" onClick={() => showData(p.view as string)} className="whitespace-nowrap text-sm font-semibold text-sky-700 hover:underline">
+              {p.view.startsWith('risk:') ? 'View this risk' : (VIEW_LABEL[p.view] ?? 'View data')} →
+            </button>
+          )}
+          {p.change && (
+            <span className="mt-0.5 block text-sm text-slate-600">
+              <span className="font-semibold text-emerald-800">Changes it:</span> {p.change}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 const DOT = { nogo: 'bg-red-500', caution: 'bg-amber-400', info: 'bg-slate-300' }
 
 /** A flagged risk shown on another tab: click to see it, with its options, on the Risks tab. */

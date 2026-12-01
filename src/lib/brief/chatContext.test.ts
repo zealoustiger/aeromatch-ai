@@ -22,7 +22,7 @@ test('chat context carries the verdict, the findings and the raw data they came 
   const ctx = buildChatContext(data, DEFAULT_MINIMUMS, DEFAULT_CAPS, null)
   assert.match(ctx, /VERDICT ON THE PAGE: NOGO \(from automatic limit checks/)
   assert.match(ctx, /icing forecast on your flight path/i)
-  assert.match(ctx, /Landing with 40 minutes of fuel/)
+  assert.match(ctx, /fuel lands with 40 minutes/)
   assert.match(ctx, /ICING SEVERITY 0-4/)
   assert.match(ctx, /240\/30/, 'wind grid is rendered')
   assert.match(ctx, /IC LGT RIME/, 'PIREPs are included')
@@ -50,7 +50,7 @@ test('with a Claude assessment, the context leads with its risks and still lists
   assert.match(ctx, /VERDICT ON THE PAGE: NOGO \(from Claude's saved analysis\)/)
   assert.match(ctx, /id=ice-over-the-ridge \[nogo\]/)
   assert.match(ctx, /options: Go tomorrow/)
-  assert.match(ctx, /check=fuel \[nogo\]/)
+  assert.match(ctx, /check=fuel \[info\]/)
 })
 
 test('the raw-material form leaves out any earlier verdict so a fresh analysis is not anchored on it', () => {

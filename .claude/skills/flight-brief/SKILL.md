@@ -80,8 +80,13 @@ cruise altitude, VFR/IFR, tail number and route.
    ```json
    {
      "headline": "One short line naming the single biggest risk, concrete (altitudes, place)",
-     "why": "2 or 3 bullets, one per line, each under 20 words",
-     "whatWouldChangeIt": "1 or 2 bullets, one per line, with numbers from the pilot's minimums",
+     "summary": [
+       {
+         "text": "One fact, under 20 words, with its number",
+         "view": "where that data is on the page (see below)",
+         "change": "What would change it, or what to do about it, under 20 words"
+       }
+     ],
      "alternatives": ["up to 3 options for the flight as a whole, a few words each"],
      "risks": [
        {
@@ -101,7 +106,17 @@ cruise altitude, VFR/IFR, tail number and route.
    }
    ```
 
+   The summary is 2 or 3 bullets. Every bullet needs both a `view` and a `change`:
+   - `view` sends the pilot to the data behind the bullet. Use `profile-icing`,
+     `profile-turb`, `profile-temp` or `profile-wind` for anything by altitude,
+     `wx` for METARs and TAFs, `winds`, `adverse` (SIGMETs, AIRMETs, PIREPs, TFRs,
+     NOTAMs), `map`, `surface`, or `risk:<risk id>` for one of your risks.
+   - `change` is the trigger or the option, on the same line: "If the freezing
+     level drops to 6,000 ft, do not go", "File Modesto as the alternate".
+
    How to judge:
+   - Fuel is never a risk and never a no-go. Assume full tanks. The `fuel` check is
+     only a note; leave it out of your risks unless full tanks would not be enough.
    - List risks most important first. That order is the page's ranking.
    - `nogo` means this pilot should not make this flight as planned. Use it when
      a personal minimum or aircraft limit is broken, or when the hazard is one a

@@ -56,7 +56,7 @@ import { createClient } from '@supabase/supabase-js'
 import { buildFromAwc, buildFromForeflight } from '../src/lib/brief/build.ts'
 import { evaluateBrief, withDefaults } from '../src/lib/brief/rules.ts'
 import { scanDepartures } from '../src/lib/brief/scan.ts'
-import { parseAssessment, unaccounted } from '../src/lib/brief/assess.ts'
+import { parseAssessment, parseSummary, unaccounted } from '../src/lib/brief/assess.ts'
 import { DEFAULT_CAPS, DEFAULT_MINIMUMS } from '../src/lib/brief/types.ts'
 import { buildChatContext, CHAT_INSTRUCTIONS } from '../src/lib/brief/chatContext.ts'
 
@@ -264,13 +264,16 @@ if (command === 'ingest') {
   const id = flag('id')
   if (!id) fail('--id is required')
   const a = JSON.parse(readInput())
-  for (const k of ['headline', 'why', 'whatWouldChangeIt']) if (typeof a[k] !== 'string' || !a[k].trim()) fail(`analysis.${k} must be a non-empty string`)
+  if (typeof a.headline !== 'string' || !a.headline.trim()) fail('analysis.headline must be a non-empty string')
+  if (!Array.isArray(a.summary) || !a.summary.length) fail('analysis.summary must be a list of { text, view, change } bullets')
   let assessment
   try {
     assessment = parseAssessment(a)
   } catch (e) {
     fail(e.message)
   }
+  const summary = parseSummary(a.summary, assessment.risks.map((r) => r.id))
+  if (!summary) fail('analysis.summary has no usable bullets')
   // Claude decides the risks, but may not silently skip a failed limit check.
   const b = await loadBrief(id)
   const checks = evaluateBrief(b.data, b.mins, b.caps).findings
@@ -285,8 +288,10 @@ if (command === 'ingest') {
   }
   const analysis = {
     headline: a.headline.trim(),
-    why: a.why.trim(),
-    whatWouldChangeIt: a.whatWouldChangeIt.trim(),
+    summary,
+    // Kept in the old shape too, for the chat context and older readers.
+    why: summary.map((x) => x.text).join('\n'),
+    whatWouldChangeIt: summary.map((x) => x.change).filter(Boolean).join('\n'),
     alternatives: Array.isArray(a.alternatives) ? a.alternatives.filter((x) => typeof x === 'string').slice(0, 5) : [],
     risks: assessment.risks,
     setAside: assessment.setAside,

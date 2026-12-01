@@ -15,7 +15,7 @@ import { bearingTrue, windComponents } from '@/lib/brief/geo'
 import { CAT_STYLE, SEVERITY_STYLE, VERDICT_LABEL, VERDICT_STYLE, ft, zulu } from '@/lib/brief/format'
 import ProfileChart from '@/components/brief/ProfileChart'
 import LocalTime from '@/components/brief/LocalTime'
-import BriefTabs, { RiskLink, type BriefTab } from '@/components/brief/BriefTabs'
+import BriefTabs, { RiskLink, SummaryBullets, type BriefTab } from '@/components/brief/BriefTabs'
 import RouteMap from '@/components/brief/RouteMap'
 import SurfaceChart from '@/components/brief/SurfaceChart'
 import RefreshBrief from '@/components/brief/RefreshBrief'
@@ -187,8 +187,22 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
     return { count: fs.length || undefined, tone: fs.some((f) => f.severity === 'nogo') ? ('nogo' as const) : fs.length ? ('caution' as const) : undefined }
   }
 
-  const why = toBullets(brief.analysis?.why ?? top?.detail ?? 'No finding exceeded your personal minimums or the aircraft’s limits. That is not a good-weather guarantee: check the tabs below.', 3)
-  const change = toBullets(brief.analysis?.whatWouldChangeIt, 3)
+  // Summary bullets. Claude's, when it wrote them. Otherwise the top risks, each
+  // linked to itself with its first option as what changes it.
+  const firstOption = (f: Finding) => {
+    if (byClaude) return assessed.options[f.id]?.[0] ?? null
+    const m = mitigationsFor(f, d, ctx.minimums, caps, scan)[0]
+    return m ? `${m.label}${m.atMs != null ? ` ${zulu(m.atMs, true)}` : ''}${m.detail ? `. ${m.detail}` : ''}` : null
+  }
+  const oldWhy = brief.analysis && !brief.analysis.summary ? toBullets(brief.analysis.why, 3) : []
+  const oldChange = toBullets(brief.analysis?.whatWouldChangeIt, 2)
+  const summary =
+    brief.analysis?.summary ??
+    (oldWhy.length
+      ? oldWhy.map((text, i) => ({ text, view: null, change: oldChange[i] ?? null }))
+      : flagged.length
+        ? flagged.slice(0, 3).map((f) => ({ text: `${f.title}.`, view: `risk:${f.id}`, change: firstOption(f) }))
+        : [{ text: 'Nothing exceeded your personal minimums or the aircraft’s limits. That is not a good-weather guarantee.', view: 'wx', change: null }])
 
   // Map inputs
   const depSt = d.stations.find((s) => s.role === 'departure')
@@ -292,7 +306,7 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
             <p className="mt-2 text-xs text-slate-500">This brief was saved before area outlines were stored. Re-run it to see AIRMET and SIGMET areas on the map.</p>
           )}
         </div>
-        <div className={card}>
+        <div id="route-profile" className={`scroll-mt-32 ${card}`}>
           <TabIntro title="Route profile" ask="the route profile (terrain, flight path, icing, turbulence, temperature and wind by altitude)" related={[]}>
             Side view of the flight. Switch layers to see where each hazard sits.
             {brief.source === 'awc' && ' On free data, icing and turbulence are AIRMET and SIGMET bands, not a model.'}
@@ -598,35 +612,11 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
           </span>
         </div>
         <h2 className="mt-3 text-xl font-bold text-slate-900">{brief.analysis?.headline ?? top?.title ?? 'Nothing flagged against your limits'}</h2>
-        <ul className="mt-2 max-w-3xl list-disc space-y-1 pl-5 text-slate-700">
-          {why.map((b, i) => (
-            <li key={i}>{b}</li>
-          ))}
-        </ul>
-        {brief.analysis && (change.length > 0 || brief.analysis.alternatives.length > 0) && (
-          <details className="mt-3">
-            <summary className="cursor-pointer text-sm font-semibold text-sky-700 hover:underline">What would change it, and your options</summary>
-            <div className="mt-2 grid gap-4 sm:grid-cols-2">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">What would change it</p>
-                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                  {change.map((b, i) => (
-                    <li key={i}>{b}</li>
-                  ))}
-                </ul>
-              </div>
-              {brief.analysis.alternatives.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Options</p>
-                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                    {brief.analysis.alternatives.map((a, i) => (
-                      <li key={i}>{a}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </details>
+        <SummaryBullets points={summary} />
+        {brief.analysis && brief.analysis.alternatives.length > 0 && (
+          <p className="mt-3 text-sm text-slate-700">
+            <span className="font-semibold">For the flight as a whole:</span> {brief.analysis.alternatives.join(' · ')}
+          </p>
         )}
       </section>
 

@@ -8,7 +8,8 @@
  * by one, either inside a risk or set aside with a reason. A brief without an
  * assessment (free data, or not analysed yet) falls back to the checks alone.
  */
-import type { Analysis, ClaudeRisk, Evaluation, Evidence, Finding, Severity, Verdict } from './types.ts'
+import { SUMMARY_VIEWS } from './types.ts'
+import type { Analysis, ClaudeRisk, Evaluation, Evidence, Finding, Severity, SummaryPoint, Verdict } from './types.ts'
 
 const SEVERITIES: Severity[] = ['nogo', 'caution', 'info']
 const SECTIONS = ['adverse', 'wx', 'winds']
@@ -47,6 +48,20 @@ export function parseAssessment(raw: Record<string, unknown>): Pick<Analysis, 'r
     ? raw.setAside.map((x: Record<string, unknown>) => ({ id: str(x.id, 80), reason: str(x.reason, 300) })).filter((x: { id: string; reason: string }) => x.id && x.reason)
     : []
   return { risks, setAside }
+}
+
+/** The summary bullets: a view that is not a known tab, profile layer or one of the listed risks is dropped. */
+export function parseSummary(raw: unknown, riskIds: string[]): SummaryPoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out = raw
+    .map((x: Record<string, unknown>): SummaryPoint => {
+      const view = str(x.view, 80)
+      const ok = (SUMMARY_VIEWS as readonly string[]).includes(view) || (view.startsWith('risk:') && riskIds.includes(view.slice(5)))
+      return { text: str(x.text, 240), view: ok ? view : null, change: str(x.change, 240) || null }
+    })
+    .filter((x) => x.text)
+    .slice(0, 4)
+  return out.length ? out : undefined
 }
 
 /** Failed limit checks (no-go or caution) the assessment neither covers nor sets aside. */
