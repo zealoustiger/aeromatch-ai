@@ -61,21 +61,29 @@ function obs(src: Record<string, unknown>, raw?: string): WxObs {
   }
 }
 
+/**
+ * The Aviation Weather Center keys US airports by a four-letter id, so an FAA
+ * id like O22 (Columbia) is KO22 there. ForeFlight uses the FAA id.
+ */
+export const awcId = (id: string) => (/^[A-Z0-9]{3}$/i.test(id.trim()) ? `K${id.trim().toUpperCase()}` : id.trim().toUpperCase())
+/** Same airport, whichever of the two id forms each side uses. */
+export const sameAirport = (a: string, b: string) => awcId(a) === awcId(b)
+
 type RawMetar = Record<string, unknown> & { icaoId: string; lat: number; lon: number }
 type RawTaf = Record<string, unknown> & { icaoId: string; fcsts: Record<string, unknown>[] }
 
 export async function fetchMetars(q: { ids: string[] } | { bbox: [number, number, number, number] }): Promise<RawMetar[]> {
-  const param = 'ids' in q ? `ids=${q.ids.join(',')}` : `bbox=${q.bbox.map((n) => n.toFixed(2)).join(',')}`
+  const param = 'ids' in q ? `ids=${q.ids.map(awcId).join(',')}` : `bbox=${q.bbox.map((n) => n.toFixed(2)).join(',')}`
   return (await getJson<RawMetar[]>(`metar?${param}&format=json`)) ?? []
 }
 
 export async function fetchTafs(ids: string[]): Promise<RawTaf[]> {
   if (!ids.length) return []
-  return (await getJson<RawTaf[]>(`taf?ids=${ids.join(',')}&format=json`)) ?? []
+  return (await getJson<RawTaf[]>(`taf?ids=${ids.map(awcId).join(',')}&format=json`)) ?? []
 }
 
 export async function fetchAirport(id: string): Promise<AirportInfo | null> {
-  const rows = await getJson<Record<string, unknown>[]>(`airport?ids=${encodeURIComponent(id)}&format=json`)
+  const rows = await getJson<Record<string, unknown>[]>(`airport?ids=${encodeURIComponent(awcId(id))}&format=json`)
   const a = rows?.[0]
   if (!a || num(a.lat) == null || num(a.lon) == null) return null
   const runways = Array.isArray(a.runways)
@@ -139,7 +147,7 @@ export async function loadStations(
   const placed = metars
     .filter((m) => num(m.lat) != null && num(m.lon) != null)
     .map((m) => ({ m, ...trackPosition(a, b, { lat: m.lat, lon: m.lon }) }))
-    .filter((r) => opts.ids?.length || r.offNm <= corridor || r.m.icaoId === data.dep || r.m.icaoId === data.dest)
+    .filter((r) => opts.ids?.length || r.offNm <= corridor || sameAirport(r.m.icaoId, data.dep) || sameAirport(r.m.icaoId, data.dest))
   const tafs = await fetchTafs(placed.map((r) => r.m.icaoId))
   const tafById = new Map(tafs.map((t) => [t.icaoId, t]))
   return placed
@@ -153,7 +161,7 @@ export async function loadStations(
         elevFt: num(m.elev) != null ? Math.round((num(m.elev) as number) * M_TO_FT) : null,
         alongNm,
         offNm,
-        role: m.icaoId === data.dep ? 'departure' : m.icaoId === data.dest ? 'destination' : 'enroute',
+        role: sameAirport(m.icaoId, data.dep) ? 'departure' : sameAirport(m.icaoId, data.dest) ? 'destination' : 'enroute',
         etaMs: profileAt(data.profile, alongNm).timeMs,
         metar: { ...obs(m, m.rawOb ? String(m.rawOb) : undefined), obsMs: (num(m.obsTime) ?? 0) * 1000 },
         taf: t
