@@ -122,7 +122,9 @@ export default function FeedbackWidget() {
         // have a full-width fixed bottom bar there (ContactBar, MobileStickyAlertBar),
         // and this pill used to sit right on top of their rightmost button, stealing the
         // tap. lg:+ has no such bar, so desktop keeps its original bottom-5 corner spot.
-        className="fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition-transform hover:scale-105 lg:bottom-5 lg:right-5"
+        // While a mobile message box is open (data-composer-open) the bar is taller
+        // than that offset and this button sat on top of the text field, so it hides.
+        className="fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition-transform hover:scale-105 lg:bottom-5 lg:right-5 [body:has([data-composer-open])_&]:hidden"
         aria-label="Send feedback"
       >
         <MessageSquarePlus className="h-4 w-4" />

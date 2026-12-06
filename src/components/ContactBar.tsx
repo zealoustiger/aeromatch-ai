@@ -111,7 +111,11 @@ export default function ContactBar({
       if ('threadId' in result) {
         const draft = getMessageDraft(draftKey)
         if (draft) {
-          await sendMessage(result.threadId, draft)
+          const sent = await sendMessage(result.threadId, draft)
+          if ('error' in sent) {
+            setErrorMsg(sent.error ?? 'Could not send your message. Please try again.')
+            return
+          }
           clearMessageDraft(draftKey)
           // A message actually sent just now — show the cross-sell beat
           // instead of navigating straight past it.
@@ -154,7 +158,11 @@ export default function ContactBar({
     startTransition(async () => {
       const result = await getOrCreateThread(listingId, posterId)
       if ('threadId' in result) {
-        await sendMessage(result.threadId, trimmed)
+        const sent = await sendMessage(result.threadId, trimmed)
+        if ('error' in sent) {
+          setErrorMsg(sent.error ?? 'Could not send your message. Please try again.')
+          return
+        }
         clearMessageDraft(draftKey)
         setSentThreadId(result.threadId)
       } else {
@@ -164,7 +172,7 @@ export default function ContactBar({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       handleSend(e as unknown as React.FormEvent)
     }
@@ -208,14 +216,14 @@ export default function ContactBar({
 
   if (showMessage && expanded) {
     return (
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-safe shadow-lg backdrop-blur-sm lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-safe shadow-lg backdrop-blur-sm lg:hidden" data-composer-open>
         <form onSubmit={handleSend} className="mx-auto max-w-lg space-y-2 py-1">
           <textarea
             ref={textareaRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={`Ask ${isSeed && firstName ? firstName : 'the owner'} about this partnership… (Enter to send)`}
+            placeholder={`Ask ${isSeed && firstName ? firstName : 'the owner'} about this partnership…`}
             rows={2}
             className="w-full resize-none rounded-lg border border-slate-200 px-4 py-2.5 text-sm placeholder-slate-400 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100"
           />

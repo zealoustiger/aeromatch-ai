@@ -100,7 +100,11 @@ export default function ContactButtons({
     startTransition(async () => {
       const result = await getOrCreateThread(listingId, pid)
       if ('threadId' in result) {
-        await sendMessage(result.threadId, trimmed)
+        const sent = await sendMessage(result.threadId, trimmed)
+        if ('error' in sent) {
+          setErrorMsg(sent.error ?? 'Could not send your message. Please try again.')
+          return
+        }
         clearMessageDraft(draftKey)
         setSentThreadId(result.threadId)
       } else {
@@ -110,7 +114,7 @@ export default function ContactButtons({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       handleSend(e as unknown as React.FormEvent)
     }
@@ -154,7 +158,7 @@ export default function ContactButtons({
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask about this partnership… (Enter to send)"
+            placeholder="Ask about this partnership…"
             rows={3}
             className="w-full resize-none rounded-lg border border-slate-200 px-4 py-2.5 text-sm placeholder-slate-400 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100"
           />

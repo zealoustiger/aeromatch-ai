@@ -27,7 +27,7 @@ export default async function ThreadPage({
       aircraft:aircraft_for_sale(id, title, year, make, model, registration)
     `)
     .eq('id', threadId)
-    .single()
+    .maybeSingle()
 
   if (!thread) notFound()
 
@@ -48,6 +48,18 @@ export default async function ThreadPage({
   const ac = thread.aircraft as unknown as {
     id: string; title: string; year: number | null; make: string | null; model: string | null; registration: string | null
   } | null
+
+  // Offered only to the person who opened an empty conversation.
+  const suggestedOpener =
+    thread.inquirer_id !== user.id
+      ? undefined
+      : p
+        ? `Hi, is the share in the ${aircraftLabel(p.make, p.model, p.year)}${p.home_airport ? ` at ${p.home_airport}` : ''} still available? I'd like to learn more about the group, scheduling and costs.`
+        : sk
+          ? 'Hi, I have an aircraft that might fit what you are looking for. Are you still searching?'
+          : ac
+            ? `Hi, is the ${ac.title} still available?`
+            : undefined
 
   return (
     <div className="mx-auto flex h-[calc(100vh-4rem)] max-w-2xl flex-col px-0 sm:px-4 sm:py-6">
@@ -94,6 +106,7 @@ export default async function ThreadPage({
           threadId={threadId}
           currentUserId={user.id}
           initialMessages={(initialMessages ?? []) as Message[]}
+          suggestedOpener={suggestedOpener}
         />
       </div>
     </div>

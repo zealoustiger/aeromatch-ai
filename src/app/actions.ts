@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { redirect } from 'next/navigation'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { getPartnershipsByIds } from '@/lib/partnerships'
@@ -20,8 +21,6 @@ import {
   buildAlertDigestEmail,
   buildManageLinkEmail,
   buildAlertEmailChangeConfirmEmail,
-  buildNewMessageEmail,
-  buildSeedInquiryEmail,
 } from '@/lib/email'
 import {
   getAlertDigestPreview,
@@ -37,7 +36,7 @@ import { hasBouncedBefore } from '@/lib/alertBounce'
 import { UNSUBSCRIBE_REASON_KEYS } from '@/lib/alertUnsubscribeReasons'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { resolveOwnerEmail } from '@/lib/alertOwner'
-import { isSeedProfile } from '@/lib/seedProfiles'
+import { notifyThreadRecipient } from '@/lib/messageNotify'
 import { SITE_URL } from '@/lib/seo'
 import { validateReview } from '@/lib/reviewValidation'
 import { assertSafePublicUrl } from '@/lib/urlFetchGuard'
@@ -65,13 +64,6 @@ import Anthropic from '@anthropic-ai/sdk'
 // at current traffic levels this is sufficient and requires no schema change.
 const AI_DRAFT_CALLS = new Map<string, { count: number; resetAt: number }>()
 const AI_DRAFT_MAX_PER_HOUR = 10
-
-// Per-thread throttle for new-message email notifications. Stores the timestamp
-// of the last email sent for each threadId. At most 1 notification per thread
-// per hour — prevents inbox spam in active back-and-forth conversations while
-// still delivering the first "you have a new message" nudge.
-const MESSAGE_NOTIFY_LAST = new Map<string, number>()
-const MESSAGE_NOTIFY_INTERVAL_MS = 60 * 60 * 1000 // 1 hour
 
 async function checkAiDraftAccess(): Promise<string> {
   const supabase = await createServerSupabaseClient()
@@ -3078,74 +3070,6 @@ export async function getOrCreateAircraftThread(aircraftId: string, ownerId: str
   return { threadId: data.id }
 }
 
-// Look up the thread's OTHER participant and send them a new-message email.
-// Throttled to at most one email per thread per hour to avoid spamming active
-// conversations. Resolves (never throws) so the caller can fire-and-forget safely.
-async function notifyMessageRecipient(threadId: string, senderId: string): Promise<void> {
-  try {
-    // Throttle: skip if we already sent a notification for this thread recently.
-    const now = Date.now()
-    const lastSent = MESSAGE_NOTIFY_LAST.get(threadId) ?? 0
-    if (now - lastSent < MESSAGE_NOTIFY_INTERVAL_MS) return
-
-    // Service-role client: need to read thread + look up recipient email.
-    const admin = createAdminClient()
-    const { data: thread } = await admin
-      .from('threads')
-      .select('owner_id, inquirer_id, partnership_id')
-      .eq('id', threadId)
-      .single()
-    if (!thread) return
-
-    const recipientId =
-      thread.inquirer_id === senderId ? thread.owner_id : thread.inquirer_id
-    if (!recipientId || recipientId === senderId) return
-
-    const { data: { user: recipient } } = await admin.auth.admin.getUserById(recipientId)
-    if (!recipient?.email) return
-
-    const threadUrl = `${SITE_URL}/messages/${threadId}`
-
-    // Inquiry on a seed persona? Send the recipient (the seed listings' owner) a
-    // rich, context-carrying alert — inquirer email, message body, listing — so
-    // they can respond straight from their inbox. Detected from the listing itself
-    // (isSeedProfile), so it's independent of which account owns the seed rows.
-    const listing = thread.partnership_id
-      ? (await admin
-          .from('partnerships')
-          .select('title, contact_name, contact_email, source_url')
-          .eq('id', thread.partnership_id)
-          .single()).data
-      : null
-
-    if (listing && isSeedProfile(listing)) {
-      const [{ data: { user: inquirer } }, { data: lastMsg }] = await Promise.all([
-        admin.auth.admin.getUserById(senderId),
-        admin.from('messages').select('body').eq('thread_id', threadId).order('created_at', { ascending: false }).limit(1).single(),
-      ])
-      await sendEmail({
-        ...buildSeedInquiryEmail({
-          personaName: listing.contact_name ?? 'Seed listing',
-          listingTitle: listing.title ?? 'a partnership listing',
-          listingUrl: `${SITE_URL}/partnerships/${thread.partnership_id}`,
-          threadUrl,
-          inquirerEmail: inquirer?.email ?? null,
-          body: lastMsg?.body ?? '',
-        }),
-        to: recipient.email,
-        emailType: 'seed-inquiry',
-      })
-    } else {
-      await sendEmail({ ...buildNewMessageEmail({ threadUrl }), to: recipient.email, emailType: 'new-message' })
-    }
-
-    // Record successful send time so subsequent messages in this thread are suppressed.
-    MESSAGE_NOTIFY_LAST.set(threadId, Date.now())
-  } catch {
-    // Non-fatal — message is already saved; email is best-effort.
-  }
-}
-
 export async function sendMessage(threadId: string, body: string) {
   const trimmed = body.trim()
   if (!trimmed || trimmed.length > 2000) return { error: 'Invalid message.' }
@@ -3153,6 +3077,24 @@ export async function sendMessage(threadId: string, body: string) {
   const supabase = await createServerSupabaseClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not authenticated' }
+
+  // The same text again within a minute is a double-send (impatient click, retry
+  // after a slow response), not a second message.
+  const { data: last } = await supabase
+    .from('messages')
+    .select('sender_id, body, created_at')
+    .eq('thread_id', threadId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (
+    last &&
+    last.sender_id === user.id &&
+    last.body === trimmed &&
+    Date.now() - new Date(last.created_at).getTime() < 60_000
+  ) {
+    return { ok: true }
+  }
 
   const { error } = await supabase
     .from('messages')
@@ -3166,8 +3108,16 @@ export async function sendMessage(threadId: string, body: string) {
     .update({ last_message_at: new Date().toISOString(), last_message_sender_id: user.id })
     .eq('id', threadId)
 
-  // Fire-and-forget: notify the other participant by email (no-op when RESEND_API_KEY absent).
-  void notifyMessageRecipient(threadId, user.id)
+  // Email the other participant once the response is out. `after` keeps the
+  // function alive until the send finishes; a bare un-awaited promise can be
+  // frozen mid-send on serverless, which silently drops the email.
+  const senderId = user.id
+  try {
+    after(() => notifyThreadRecipient(threadId, senderId).then(() => undefined))
+  } catch {
+    // Outside a request scope (tests, scripts) — send inline instead.
+    await notifyThreadRecipient(threadId, senderId)
+  }
 
   return { ok: true }
 }
