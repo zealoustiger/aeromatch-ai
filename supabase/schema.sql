@@ -1314,3 +1314,15 @@ create policy "own flight chat ask" on flight_chat_messages for insert to authen
 -- no plan and are not limited.
 alter table flight_briefs add column if not exists plan_id uuid references flight_plans(id) on delete set null;
 create unique index if not exists flight_briefs_plan_uidx on flight_briefs (plan_id) where plan_id is not null;
+
+-- ── Visitor radar quiet mode  (migration: visitor_radar_quiet_mode — APPLIED 2026-12-05)
+-- A session no longer opens a Slack thread on arrival. It is logged with a short
+-- trail and gets a thread only once it earns one (src/lib/visitorRadar.ts).
+alter table visitor_threads
+  add column if not exists pageviews integer not null default 0,
+  add column if not exists trail jsonb not null default '[]'::jsonb,
+  add column if not exists referrer_host text,
+  add column if not exists campaign text,
+  add column if not exists user_email text,
+  add column if not exists promoted_reason text;
+create index if not exists visitor_threads_created_idx on visitor_threads (created_at desc);

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
+import { createServerSupabaseClient } from '@/lib/supabase-server'
+import { appendTrail, promoteReason, recap } from '@/lib/visitorRadar'
 
 export const dynamic = 'force-dynamic'
 
@@ -192,6 +194,55 @@ function describe(event: string, path: string, props: Record<string, unknown> = 
   }
 }
 
+/** The signed-in user's email, if this beacon carries a Supabase session cookie. Null for anonymous visitors. */
+async function signedInEmail(request: NextRequest): Promise<string | null> {
+  // Cheap gate first: no auth cookie, no lookup.
+  if (!request.cookies.getAll().some((c) => /^sb-.*-auth-token/.test(c.name))) return null
+  try {
+    const supabase = await createServerSupabaseClient()
+    const { data } = await supabase.auth.getUser()
+    return data.user?.email ?? null
+  } catch {
+    return null
+  }
+}
+
+type Admin = ReturnType<typeof createAdminClient>
+
+/**
+ * Give a quiet session its Slack thread: a headline saying why it surfaced,
+ * then one reply recapping what the visitor did before that. The row is
+ * claimed first ('pending') so two beacons arriving together post one thread.
+ */
+async function promote(
+  admin: Admin,
+  sessionId: string,
+  s: { loc: string; device: string; referrerHost: string | null; campaign: string | null; userEmail: string | null; reason: string; trail: string[] }
+) {
+  const { data: claimed } = await admin
+    .from('visitor_threads')
+    .update({ slack_thread_ts: 'pending', promoted_reason: s.reason })
+    .eq('session_id', sessionId)
+    .is('slack_thread_ts', null)
+    .select('session_id')
+  if (!claimed?.length) return
+  const who = s.userEmail ? `👤 *${s.userEmail}*` : '🟢 *Visitor*'
+  const via = s.referrerHost ? ` · via ${s.referrerHost}` : ''
+  const camp = s.campaign ? ` · ${s.campaign}` : ''
+  const root = await slack('chat.postMessage', {
+    channel: CHANNEL,
+    text: `${who} — ${s.loc} · ${s.device}${via}${camp}\nsurfaced: ${s.reason}`,
+    unfurl_links: false,
+  })
+  if (!root.ok) {
+    // Release the claim so a later event can try again.
+    await admin.from('visitor_threads').update({ slack_thread_ts: null }).eq('session_id', sessionId)
+    return
+  }
+  await admin.from('visitor_threads').update({ slack_thread_ts: root.ts }).eq('session_id', sessionId)
+  await slack('chat.postMessage', { channel: CHANNEL, thread_ts: root.ts, text: recap(s.trail), unfurl_links: false })
+}
+
 export async function POST(request: NextRequest) {
   // Slack not configured (e.g. staging/preview without the bot env) → no-op.
   // A 204 must be body-less; `NextResponse.json(..., { status: 204 })` throws an
@@ -229,7 +280,7 @@ export async function POST(request: NextRequest) {
     typeof s === 'string' ? s.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, n) : ''
   const utmSource = clean(body.utm?.source, 24)
   const utmContent = clean(body.utm?.content, 32)
-  const campaign = utmSource ? ` · ${utmSource}${utmContent ? `/${utmContent}` : ''}` : ''
+  const campaign = utmSource ? `${utmSource}${utmContent ? `/${utmContent}` : ''}` : null
   const rawReferrer = body.referrer || null
   // Strip to just the hostname, and ignore self-referrals (internal navigation).
   const referrerHost = (() => {
@@ -241,8 +292,9 @@ export async function POST(request: NextRequest) {
   })()
   if (!sessionId || boring(path)) return NextResponse.json({ ok: true })
 
-  // We no longer drop bot hits — they're tagged below and still posted, so the
-  // channel shows everything. Just skip our own city.
+  // Nothing is dropped here except our own city: every session is logged. What
+  // reaches Slack is decided further down (bots fold into the hourly wave line,
+  // people surface only once they earn a thread).
   const ua = request.headers.get('user-agent') || ''
   const city = request.headers.get('x-vercel-ip-city')
     ? decodeURIComponent(request.headers.get('x-vercel-ip-city')!)
@@ -286,9 +338,11 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient()
   const { data: existing } = await admin
     .from('visitor_threads')
-    .select('slack_thread_ts, event_count')
+    .select('slack_thread_ts, event_count, is_bot, created_at, pageviews, trail, referrer_host, campaign, user_email')
     .eq('session_id', sessionId)
     .maybeSingle()
+  const line = describe(event, path, props)
+  const isPageview = event === '$pageview'
 
   try {
     if (!existing && isDeclaredCrawler) {
@@ -393,12 +447,10 @@ export async function POST(request: NextRequest) {
                 ? 'headless fingerprint during wave'
                 : null
 
-      if (isBot && (wave || burstBot)) {
-        // Scripted sweep: fold into the hourly "🌊 Bot wave" message instead of
-        // opening a thread per session, and log the session thread-less (like
-        // preview bots) so admin bot stats still count it. Lone bots outside a
-        // wave (a datacenter crawler, one headless visit) keep their own thread
-        // below — those are rare and worth a human glancing at.
+      if (isBot) {
+        // Bots never get a thread of their own: every one folds into the hourly
+        // "🌊 Bot wave" line and is logged thread-less so admin bot stats still
+        // count it.
         await collapseIntoWave(admin, { path, loc, reason: botReason ?? 'bot', ip, city, region, country })
         await admin.from('visitor_threads').insert({
           session_id: sessionId,
@@ -413,51 +465,66 @@ export async function POST(request: NextRequest) {
           first_path: path,
         })
       } else {
-        const via = referrerHost ? ` · via ${referrerHost}` : ''
-        const headline = isBot
-          ? `🤖 *Bot* — ${botReason} · ${loc} · ${device}`
-          : `🟢 *New visitor* — ${loc} · ${device}${via}${campaign}`
-        const root = await slack('chat.postMessage', {
-          channel: CHANNEL,
-          text: `${headline}\n${isBot ? 'hit' : 'landed on'} \`${path}\``,
-          unfurl_links: false,
-        })
-        if (!root.ok) return NextResponse.json({ ok: false, error: root.error })
+        // A person. Log the session quietly; it gets a Slack thread only once it
+        // earns one (see lib/visitorRadar.ts).
+        const userEmail = await signedInEmail(request)
+        const trail = appendTrail([], `landed on \`${path}\``)
+        const pageviews = isPageview ? 1 : 0
         await admin.from('visitor_threads').insert({
           session_id: sessionId,
-          slack_thread_ts: root.ts,
+          slack_thread_ts: null,
           city,
           region,
           country,
           ip,
           user_agent: ua,
-          is_bot: isBot,
+          is_bot: false,
           ip_org: org,
           first_path: path,
+          pageviews,
+          trail: isPageview ? trail : appendTrail(trail, line),
+          referrer_host: referrerHost,
+          campaign,
+          user_email: userEmail,
         })
-        // Also post the first action as a reply so the thread reads consistently.
-        await slack('chat.postMessage', {
-          channel: CHANNEL,
-          thread_ts: root.ts,
-          text: describe(event, path, props),
-          unfurl_links: false,
-        })
+        const reason = promoteReason({ createdAtMs: Date.now(), pageviews, campaign, userEmail }, event, props, Date.now())
+        if (reason) {
+          await promote(admin, sessionId, { loc, device, referrerHost, campaign, userEmail, reason, trail: isPageview ? trail : appendTrail(trail, line) })
+        }
       }
     } else {
-      // existing.slack_thread_ts is null for a preview-bot session (no thread was
-      // ever posted) — skip the Slack reply in that case, just bump the counters.
-      if (existing.slack_thread_ts && !isPreviewBot && !isDeclaredCrawler) {
-        await slack('chat.postMessage', {
-          channel: CHANNEL,
-          thread_ts: existing.slack_thread_ts,
-          text: describe(event, path, props),
-          unfurl_links: false,
-        })
+      const counters = { last_seen: new Date().toISOString(), event_count: (existing.event_count ?? 1) + 1 }
+      const hasThread = !!existing.slack_thread_ts && existing.slack_thread_ts !== 'pending'
+      if (existing.is_bot || isPreviewBot || isDeclaredCrawler || existing.slack_thread_ts === 'pending') {
+        // Bots stay thread-less; a thread being created right now just counts this event.
+        await admin.from('visitor_threads').update(counters).eq('session_id', sessionId)
+      } else if (hasThread) {
+        await slack('chat.postMessage', { channel: CHANNEL, thread_ts: existing.slack_thread_ts, text: line, unfurl_links: false })
+        await admin
+          .from('visitor_threads')
+          .update({ ...counters, pageviews: (existing.pageviews ?? 0) + (isPageview ? 1 : 0) })
+          .eq('session_id', sessionId)
+      } else {
+        // Still quiet: add to the trail, then see whether this event tips it over.
+        const trail = appendTrail(existing.trail, line)
+        const pageviews = (existing.pageviews ?? 0) + (isPageview ? 1 : 0)
+        // Signing in mid-session should surface the visitor, so check once per event until known.
+        const userEmail = existing.user_email ?? (await signedInEmail(request))
+        await admin
+          .from('visitor_threads')
+          .update({ ...counters, pageviews, trail, user_email: userEmail })
+          .eq('session_id', sessionId)
+        const sessionCampaign = existing.campaign ?? campaign
+        const reason = promoteReason(
+          { createdAtMs: Date.parse(existing.created_at), pageviews, campaign: sessionCampaign, userEmail },
+          event,
+          props,
+          Date.now()
+        )
+        if (reason) {
+          await promote(admin, sessionId, { loc, device, referrerHost: existing.referrer_host ?? referrerHost, campaign: sessionCampaign, userEmail, reason, trail })
+        }
       }
-      await admin
-        .from('visitor_threads')
-        .update({ last_seen: new Date().toISOString(), event_count: (existing.event_count ?? 1) + 1 })
-        .eq('session_id', sessionId)
     }
   } catch {
     return NextResponse.json({ ok: false }, { status: 200 })
