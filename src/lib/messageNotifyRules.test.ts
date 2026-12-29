@@ -1,6 +1,6 @@
 import { test as it, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { dueForReminder, pickReplyTo, unansweredRun, REMINDER_AFTER_MS, REMINDER_MAX_AGE_MS } from './messageNotifyRules.ts'
+import { dueForReminder, isOperatorEmail, pickReplyTo, unansweredRun, REMINDER_AFTER_MS, REMINDER_MAX_AGE_MS } from './messageNotifyRules.ts'
 import { buildNewMessageEmail, isEmailAllowed } from './email.ts'
 
 const expect = (actual: unknown) => ({
@@ -125,5 +125,16 @@ describe('alert pause', () => {
     for (const type of ['new-message', 'seed-inquiry', 'message-reminder']) {
       expect(isEmailAllowed('stranger@example.com', type)).toBe(true)
     }
+  })
+})
+
+describe('isOperatorEmail', () => {
+  it('matches the operator even when no admin list is configured', () => {
+    expect(isOperatorEmail(' ZealousTiger@gmail.com', '')).toBe(true)
+  })
+  it('matches configured admins and nobody else', () => {
+    expect(isOperatorEmail('admin@example.com', 'x@example.com, Admin@example.com')).toBe(true)
+    expect(isOperatorEmail('owner@example.com', 'admin@example.com')).toBe(false)
+    expect(isOperatorEmail('', '')).toBe(false)
   })
 })
