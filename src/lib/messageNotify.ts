@@ -14,6 +14,7 @@ import { SITE_URL } from '@/lib/seo'
 
 import {
   NOTIFY_THROTTLE_MS,
+  isOperatorEmail,
   pickReplyTo,
   unansweredRun,
   type ThreadMessage,
@@ -130,6 +131,8 @@ export async function notifyThreadRecipient(
     ])
     const to = recipientRes?.user?.email
     if (!to) return { sent: false, reason: 'no-email' }
+    // Reminders only: the operator still gets the first notice of each message.
+    if (opts.reminder && isOperatorEmail(to)) return { sent: false, reason: 'operator' }
     const senderEmail = senderRes?.user?.email ?? null
     const quoted = unansweredRun((msgs ?? []) as ThreadMessage[], senderId)
     if (quoted.length === 0) return { sent: false, reason: 'answered' }

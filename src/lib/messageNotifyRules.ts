@@ -64,3 +64,13 @@ export function dueForReminder(t: ReminderCandidate, nowMs: number): boolean {
   // One reminder per unanswered message: a later message re-arms it.
   return !t.reminded_at || Date.parse(t.reminded_at) < last
 }
+
+/**
+ * True for the operator's own accounts. They own the demo listings, so a
+ * reminder about an unanswered message there is noise (Brian, Dec 29 2026).
+ * The operator address is always included, so this holds if ADMIN_EMAILS is unset.
+ */
+export function isOperatorEmail(email: string, adminEmails: string = process.env.ADMIN_EMAILS ?? ''): boolean {
+  const operators = ['zealoustiger@gmail.com', ...adminEmails.split(',')].map((e) => e.trim().toLowerCase())
+  return operators.filter(Boolean).includes(email.trim().toLowerCase())
+}
