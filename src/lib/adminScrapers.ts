@@ -13,6 +13,7 @@ export const PARTNERSHIP_SOURCES = [
   'barnstormers-partnerships',
   'controller-partnerships',
   'tap-partnerships',
+  'craigslist-partnerships',
 ]
 // A source's "live" status: admin-only sources use 'admin' (the public gate is 'active').
 export const activeStatus = (source: string) => (ADMIN_SOURCES.includes(source) ? 'admin' : 'active')

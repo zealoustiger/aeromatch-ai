@@ -8,6 +8,9 @@
  *                  Unlocker-gated)
  *   - Trade-A-Plane "Shares & Partnerships" category   (often near-empty but
  *                  cheap to check)
+ *   - Craigslist   aviation category, one keyword search per metro, then each
+ *                  matching posting (free, static HTML — see
+ *                  lib/craigslist-partnerships.mjs)
  *
  * Like ingest-controller.mjs, this:
  *  - stores rows as status='admin' (public marketplace gate is 'active'), so
@@ -15,8 +18,8 @@
  *  - dedups by (source, source_id) — partnership ads rarely list an N-number,
  *  - keeps the source_url so the admin can click through to the original.
  *
- * Usage: node scraper/ingest-partnerships.mjs [--source=barnstormers|controller|tap]
- *                                             [--max-pages=5] [--dry-run]
+ * Usage: node scraper/ingest-partnerships.mjs [--source=barnstormers|controller|tap|craigslist]
+ *                                             [--max-pages=5] [--metros=sfbay,seattle] [--dry-run]
  */
 
 import { createClient } from '@supabase/supabase-js'
@@ -31,6 +34,13 @@ import {
   extractYear,
 } from './lib/ingest-core.mjs'
 import { unlockerFetch, hasUnlocker } from './lib/unlocker.mjs'
+import {
+  CRAIGSLIST_METROS,
+  craigslistSearchUrl,
+  parseCraigslistSearch,
+  parseCraigslistPosting,
+  isWantedAd,
+} from './lib/craigslist-partnerships.mjs'
 
 loadEnvLocal()
 const args = process.argv.slice(2)
@@ -38,6 +48,7 @@ const arg = (k, d) => { const a = args.find((x) => x.startsWith(`--${k}=`)); ret
 const ONLY = arg('source', '')
 const MAX_PAGES = parseInt(arg('max-pages', '5'), 10)
 const DRY = args.includes('--dry-run')
+const METROS = arg('metros', '').split(',').map((m) => m.trim()).filter(Boolean)
 
 const supa = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -335,6 +346,69 @@ async function scrapeTAP({ pages }) {
   return out.map((r) => ({ ...r, source: 'tap-partnerships' }))
 }
 
+// ── Craigslist ──────────────────────────────────────────────────────────────
+// One search per metro, then one fetch per matching posting. Nearby metros
+// return the same ads, so postings are de-duplicated by URL before fetching.
+// Craigslist blocks by IP when it dislikes a client; three failed searches in a
+// row ends the source for this run rather than hammering it.
+
+async function loadAirportSet() {
+  const set = new Set()
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supa.from('airports').select('icao').range(from, from + 999)
+    if (error || !data?.length) break
+    for (const a of data) if (a.icao) set.add(a.icao.toUpperCase())
+    if (data.length < 1000) break
+  }
+  return set
+}
+
+async function scrapeCraigslist() {
+  const metros = METROS.length ? METROS : CRAIGSLIST_METROS
+  log(`\n— Craigslist (aviation, ${metros.length} metros)`)
+  const airports = await loadAirportSet()
+  const isKnownAirport = airports.size ? (icao) => airports.has(icao) : undefined
+  const candidates = new Map()
+  let failures = 0
+  for (const metro of metros) {
+    try {
+      const hits = parseCraigslistSearch(await fetchHtml(craigslistSearchUrl(metro), { retries: 1 }))
+      failures = 0
+      let netNew = 0
+      for (const h of hits) {
+        if (candidates.has(h.url) || isWantedAd(h.title)) continue
+        candidates.set(h.url, h)
+        netNew++
+      }
+      if (hits.length) log(`  ${metro}: ${hits.length} results, +${netNew} to check`)
+    } catch (e) {
+      log(`  ${metro} error: ${e.message}`)
+      if (++failures >= 3) { log('  3 failures in a row — stopping Craigslist for this run'); break }
+    }
+    await sleep(1200 + Math.floor(Math.random() * 600))
+  }
+
+  log(`  opening ${candidates.size} postings...`)
+  const rows = []
+  const seen = new Set()
+  let skipped = 0
+  failures = 0
+  for (const { url } of candidates.values()) {
+    try {
+      const row = parseCraigslistPosting(await fetchHtml(url, { retries: 1 }), { url, isKnownAirport })
+      failures = 0
+      if (!row) skipped++
+      else if (!seen.has(row.source_id)) { seen.add(row.source_id); rows.push(row) }
+    } catch (e) {
+      log(`    posting fail ${url}: ${e.message}`)
+      if (++failures >= 3) { log('  3 failures in a row — stopping Craigslist for this run'); break }
+    }
+    await sleep(1000 + Math.floor(Math.random() * 500))
+  }
+  log(`  kept ${rows.length}, skipped ${skipped} (seeker ads / not a partnership)`)
+  return rows
+}
+
 // ── upsert + sweep ──────────────────────────────────────────────────────────
 
 async function upsertRows(rows, now) {
@@ -354,6 +428,9 @@ async function upsertRows(rows, now) {
   if (DRY) {
     log(`\nDRY RUN: would upsert ${payload.length} rows`)
     log(JSON.stringify(payload[0], null, 2))
+    for (const r of payload) {
+      log(`  ${r.source_id} | ${r.year ?? '----'} ${r.make} ${r.model} | ${r.home_airport} ${r.city ?? ''} ${r.state ?? ''} | ${r.share_type} | buy-in ${r.buy_in_price ?? '-'} mo ${r.monthly_fixed ?? '-'} hr ${r.hourly_wet ?? '-'} | ${r.title}`)
+    }
     return 0
   }
   let upserted = 0
@@ -373,6 +450,7 @@ async function main() {
   if (!ONLY || ONLY === 'barnstormers') all.push(...await scrapeBarnstormers({ pages: MAX_PAGES }))
   if (!ONLY || ONLY === 'controller')   all.push(...await scrapeController({ pages: Math.min(MAX_PAGES, 3) }))
   if (!ONLY || ONLY === 'tap')          all.push(...await scrapeTAP({ pages: MAX_PAGES }))
+  if (!ONLY || ONLY === 'craigslist')   all.push(...await scrapeCraigslist())
 
   log(`\nTotal scraped: ${all.length} rows across ${new Set(all.map((r) => r.source)).size} source(s).`)
   const upserted = await upsertRows(all, now)

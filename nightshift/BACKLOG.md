@@ -52,6 +52,19 @@ Monetization/ads = build UI only, never activate a paid network (see FREEZE.md).
 
 ## Ideas
 
+- **[P1][goal] Turn interested pilots into "pilot seeking" posts.** (human-set 2026-12-06)
+  Context: the 12 placeholder partnership listings were retired on 2026-12-06 (status
+  `retired`); they had drawn 13 of the 16 inquiries ever sent, from 8 people, with nobody
+  behind them to answer. Interest like that should become a seeker post instead of a dead
+  thread. Slices: (1) when someone messages a listing whose owner we cannot reach (no
+  `poster_id` member behind it — the Facebook/Craigslist-curated rows) or searches an
+  airport with no listings, offer one-click "Post that you're looking", prefilled with the
+  airport, aircraft type and budget from what they were viewing; (2) same offer on the
+  thread page after N days with no owner reply, and in the 48 h reminder email to the
+  inquirer; (3) a one-off, human-sent invite to the 8 people who messaged the retired
+  listings (draft only — never auto-send). Curated listings stay public: when one gets a
+  message the operator reaches the original poster by hand via `source_url`.
+
 ~~- **[P2][want] Empty-state CTA on partnerships/seeking.**~~ ✅ SHIPPED via `seeking-content-depth` (2026-06-22) When <3 seeking listings match
   (or none near the visitor's search airport), show a full-width card: "Be the first pilot
   seeking a partnership near {airport}. Post for free — owners will find you." The current
