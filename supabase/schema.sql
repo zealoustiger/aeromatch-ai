@@ -1326,3 +1326,22 @@ alter table visitor_threads
   add column if not exists user_email text,
   add column if not exists promoted_reason text;
 create index if not exists visitor_threads_created_idx on visitor_threads (created_at desc);
+
+-- threads: messaging repair (migration: threads_messaging_repair, applied 2026-12-05)
+-- threads_unread_badge and threads_aircraft_support above were declared here but
+-- never applied, so every /messages page failed in production (the thread query
+-- embeds aircraft_for_sale and selects last_message_at). This migration applied
+-- both, widened threads_one_target to three targets, limited participant updates
+-- to the read/last-message columns, and added notification bookkeeping.
+alter table threads drop constraint if exists threads_one_target;
+alter table threads add constraint threads_one_target check (
+  (partnership_id is not null)::int + (seeker_id is not null)::int + (aircraft_for_sale_id is not null)::int = 1
+);
+alter table threads add column if not exists last_notified_at timestamptz; -- last new-message email (burst throttle)
+alter table threads add column if not exists reminded_at      timestamptz; -- last 48h unanswered reminder
+drop policy if exists "threads_participant_update" on threads;
+create policy "threads_participant_update" on threads
+  for update using (auth.uid() = inquirer_id or auth.uid() = owner_id)
+  with check (auth.uid() = inquirer_id or auth.uid() = owner_id);
+revoke update on threads from authenticated, anon;
+grant update (last_message_at, last_message_sender_id, inquirer_read_at, owner_read_at) on threads to authenticated;

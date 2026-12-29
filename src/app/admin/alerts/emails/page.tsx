@@ -105,9 +105,15 @@ export default async function EmailTemplateGalleryPage() {
     },
     {
       name: 'buildNewMessageEmail',
-      purpose: 'Notifies a user they have a new on-site message.',
+      purpose: 'Tells a member someone messaged them, with the message itself and a reply-from-inbox path. Also used (reminder wording) after 48 hours unanswered.',
       dataNote: PLACEHOLDER_NOTE,
-      built: buildNewMessageEmail({ threadUrl: `${SITE_URL}/messages/preview` }),
+      built: buildNewMessageEmail({
+        threadUrl: `${SITE_URL}/messages/preview`,
+        listingTitle: '2011 Pipistrel Virus SW100',
+        senderName: 'Pat',
+        senderEmail: 'buyer@example.com',
+        messages: ["Hi, is the share still available? I'd like to learn more about the group, scheduling and costs."],
+      }),
     },
     {
       name: 'buildSeedInquiryEmail',

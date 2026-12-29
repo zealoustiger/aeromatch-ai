@@ -76,7 +76,11 @@ export default function SeekerContactBar({
       if ('threadId' in result) {
         const draft = getMessageDraft(draftKey)
         if (draft) {
-          await sendMessage(result.threadId, draft)
+          const sent = await sendMessage(result.threadId, draft)
+          if ('error' in sent) {
+            setErrorMsg(sent.error ?? 'Could not send your message. Please try again.')
+            return
+          }
           clearMessageDraft(draftKey)
         }
         router.push(`/messages/${result.threadId}`)
@@ -110,7 +114,11 @@ export default function SeekerContactBar({
     startTransition(async () => {
       const result = await getOrCreateSeekerThread(seekerId, seekerOwnerId)
       if ('threadId' in result) {
-        await sendMessage(result.threadId, trimmed)
+        const sent = await sendMessage(result.threadId, trimmed)
+        if ('error' in sent) {
+          setErrorMsg(sent.error ?? 'Could not send your message. Please try again.')
+          return
+        }
         clearMessageDraft(draftKey)
         router.push(`/messages/${result.threadId}`)
       } else {
@@ -120,7 +128,7 @@ export default function SeekerContactBar({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       handleSend(e as unknown as React.FormEvent)
     }
@@ -142,7 +150,7 @@ export default function SeekerContactBar({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={`Ask ${displayName ?? 'this pilot'} about your aircraft… (Enter to send)`}
+              placeholder={`Ask ${displayName ?? 'this pilot'} about your aircraft…`}
               rows={3}
               className="w-full resize-none rounded-lg border border-sky-200 bg-white px-4 py-2.5 text-sm placeholder-slate-400 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100"
             />

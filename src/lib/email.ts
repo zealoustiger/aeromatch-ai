@@ -41,6 +41,12 @@ export type SendEmailInput = {
   /** Plain-text fallback; recommended for deliverability. */
   text?: string
   /**
+   * Where a plain "Reply" in the recipient's mail client should go. Used by
+   * message notifications so an owner can answer the sender straight from their
+   * inbox. Falls back to ALERTS_REPLY_TO when omitted.
+   */
+  replyTo?: string
+  /**
    * The recipient's own token-scoped unsubscribe URL, when this email is part of
    * the alerts system. When present, `sendEmail` adds RFC 8058 one-click
    * `List-Unsubscribe` headers so Gmail/Yahoo's native "Unsubscribe" affordance
@@ -80,7 +86,17 @@ const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? 'zealoustiger@gmail.com'
 // "check your email" and then delivers nothing is a dead end, and these carry no
 // alert content. Subscribers keep accumulating as confirmed; they simply receive
 // no alert mail until the pause lifts.
-const ALLOWLIST_EXEMPT_TYPES = new Set(['alert-confirm', 'email-change-confirm'])
+//
+// Person-to-person mail is exempt too. The pause is about alert content; a member's
+// message to a listing owner is not an alert, and holding its notification means
+// the owner never learns anyone wrote (which is what happened Aug 27 – Dec 5 2026).
+const ALLOWLIST_EXEMPT_TYPES = new Set([
+  'alert-confirm',
+  'email-change-confirm',
+  'new-message',
+  'seed-inquiry',
+  'message-reminder',
+])
 
 /**
  * True when a send outcome is final — it either went out, or was deliberately
@@ -254,7 +270,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   }
 
   const listUnsubscribeHeaders = buildListUnsubscribeHeaders(input.unsubscribeUrl)
-  const replyTo = process.env.ALERTS_REPLY_TO || undefined
+  const replyTo = input.replyTo || process.env.ALERTS_REPLY_TO || undefined
   const body = JSON.stringify({
     from: FROM,
     to: input.to,
@@ -533,33 +549,69 @@ ${opts.manageUrl ? `\nManage alerts: ${opts.manageUrl}` : ''}`
  */
 export function buildNewMessageEmail(opts: {
   threadUrl: string
+  /** What the conversation is about, e.g. "2011 Pipistrel Virus SW100". */
+  listingTitle?: string | null
+  /** The sender's display name, when they have one. */
+  senderName?: string | null
+  /** Set only when a mail-client Reply will reach the sender (see `replyTo`). */
+  senderEmail?: string | null
+  /** The unread messages, oldest first. Omit for the bare "you have a message". */
+  messages?: string[]
+  /** A follow-up for a message that has sat unanswered, not a first notice. */
+  reminder?: boolean
 }): { subject: string; html: string; text: string } {
-  const subject = 'New message on ClubHanger'
+  const who = opts.senderName?.trim() || 'A ClubHanger member'
+  const about = opts.listingTitle?.trim() || ''
+  const msgs = (opts.messages ?? []).map((m) => m.trim()).filter(Boolean)
+  const subject = opts.reminder
+    ? about ? `Still waiting on a reply: ${about}` : 'A message is still waiting for your reply'
+    : about ? `New message about ${about}` : 'New message on ClubHanger'
+  const heading = opts.reminder ? 'This message is still waiting for a reply' : 'You have a new message'
+  const lead = about
+    ? `${who} wrote to you about ${about}.`
+    : `${who} sent you a message on ClubHanger.`
+  const replyHint = opts.senderEmail
+    ? `Reply to this email to answer ${who === 'A ClubHanger member' ? 'them' : who} directly at ${opts.senderEmail}, or reply on ClubHanger.`
+    : 'Reply on ClubHanger to answer.'
+  const already = opts.reminder ? ' Already answered by email or phone? Then there is nothing to do.' : ''
+
+  const bubbles = msgs
+    .map(
+      (m) =>
+        `<div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
+    )
+    .join('')
+
   const html = `<!doctype html>
 <html>
   <head>${emailColorSchemeHead()}</head>
   <body class="ch-body" style="margin:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
     <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
-      <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 12px;">You have a new message</h1>
-      <p class="ch-text" style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 20px;">
-        Someone sent you a message on ClubHanger. Click below to read it and reply.
+      <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 12px;">${escapeHtml(heading)}</h1>
+      <p class="ch-text" style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 16px;">
+        ${escapeHtml(lead)}
       </p>
-      <p style="margin:0 0 24px;">
+      ${bubbles}
+      <p style="margin:14px 0 20px;">
         <a href="${escapeAttr(opts.threadUrl)}"
            style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
-          Read message
+          ${msgs.length ? 'Reply on ClubHanger' : 'Read message'}
         </a>
       </p>
       <p class="ch-muted" style="font-size:13px;line-height:1.6;color:#64748b;margin:0;">
-        You&rsquo;re receiving this because you have an active conversation on ClubHanger.
+        ${escapeHtml(replyHint + already)}
       </p>
     </div>
   </body>
 </html>`
 
-  const text = `You have a new message on ClubHanger.
+  const text = `${heading}
 
-Read and reply: ${opts.threadUrl}`
+${lead}
+${msgs.length ? '\n' + msgs.map((m) => `> ${m.replace(/\n/g, '\n> ')}`).join('\n\n') + '\n' : ''}
+Reply on ClubHanger: ${opts.threadUrl}
+
+${replyHint}${already}`
 
   return { subject, html, text }
 }
