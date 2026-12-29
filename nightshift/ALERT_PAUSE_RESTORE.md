@@ -9,6 +9,28 @@ Alert email was paused for everyone except zealoustiger@gmail.com. Two layers:
    `paused` rows are skipped. Prod has no `paused_until` column yet, so nothing
    auto-resumes these.
 
+## Before restoring (added 2026-12-29)
+
+- Restore the five rows with a recent window. Their `last_digest_at` stopped in
+  August. The code now caps the window at one cadence plus 7 days, and setting it
+  to a week ago makes the first email an ordinary weekly digest. Use this in place
+  of the first line of the SQL below:
+  `update alerts set status = 'confirmed', last_digest_at = now() - interval '7 days' where id in (`
+- Rows saved by the partnership banner before 2026-12-29 carry a one-state label
+  with the page's own path, so they match every state (or nothing). Look first:
+  ```sql
+  select id, context, source_path, status from alerts
+  where context ~ '^partnership near [A-Z]{2}$' and source_path !~ 'state=';
+  ```
+  then point each one at the state in its label:
+  ```sql
+  update alerts set source_path = '/partnerships?state=' || right(context, 2)
+  where context ~ '^partnership near [A-Z]{2}$' and source_path !~ 'state=';
+  ```
+- Stage the rollout without code: `EMAIL_ALLOWLIST` takes a comma-separated list
+  of addresses. An empty string opens it to everyone.
+- Set `CRON_SECRET` in production first. Without it anyone can trigger the crons.
+
 ## To restore, run:
 
 ```sql

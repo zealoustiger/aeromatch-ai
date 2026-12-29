@@ -14,6 +14,8 @@ import {
   buildRepermissionEmail,
   buildAlertZeroMatchWelcomeEmail,
   buildListUnsubscribeHeaders,
+  alertTopic,
+  alertNoun,
   pickBestPriceDropSample,
   buildManageLinkEmail,
   buildAlertEmailChangeConfirmEmail,
@@ -1714,7 +1716,7 @@ const WIDEN_BASE = {
 
 test('buildWidenSuggestionEmail: subject names the alert context and asks to widen', () => {
   const { subject } = buildWidenSuggestionEmail(WIDEN_BASE)
-  assert.equal(subject, "Cessna 152 in Montana hasn't matched anything yet — widen it?")
+  assert.equal(subject, "Your alert for Cessna 152 in Montana hasn't matched anything yet — widen it?")
 })
 
 test('buildWidenSuggestionEmail: falls back to generic "Your alert" subject when context is null/empty', () => {
@@ -1799,8 +1801,8 @@ test('buildRepermissionEmail: subject names the alert context', () => {
 })
 
 test('buildRepermissionEmail: falls back to generic "your alert" subject when context is null/empty', () => {
-  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: null }).subject, 'Still want alerts for your alert?')
-  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: '  ' }).subject, 'Still want alerts for your alert?')
+  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: null }).subject, 'Still want your ClubHanger alerts?')
+  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: '  ' }).subject, 'Still want your ClubHanger alerts?')
 })
 
 test('buildRepermissionEmail: manage and unsubscribe links appear in both html and text; unsubscribeUrl stays byte-exact', () => {
@@ -2360,7 +2362,7 @@ const ZERO_MATCH_BASE = {
 
 test('buildAlertZeroMatchWelcomeEmail: subject names the alert context and confirms', () => {
   const { subject } = buildAlertZeroMatchWelcomeEmail(ZERO_MATCH_BASE)
-  assert.equal(subject, "Cessna 152 in Montana is confirmed — we're watching")
+  assert.equal(subject, "Your alert for Cessna 152 in Montana is confirmed — we're watching")
 })
 
 test('buildAlertZeroMatchWelcomeEmail: falls back to generic "Your alert" subject when context is null/empty', () => {
@@ -2774,4 +2776,31 @@ test('withEmailRetry: custom maxAttempts is honored and Retry-After drives the s
   }, { sleep, rand: rand0, maxAttempts: 2 })
   assert.equal(calls, 2)
   assert.deepEqual(delays, [2000])
+})
+
+test('alert naming: stored location-only and singular partnership labels read as nouns', () => {
+  assert.equal(alertTopic('in South Carolina'), 'partnerships in South Carolina')
+  assert.equal(alertTopic('partnership near CO'), 'partnerships near CO')
+  assert.equal(alertTopic('aircraft partnership'), 'aircraft partnerships')
+  assert.equal(alertTopic('Cessna 172'), 'Cessna 172')
+  assert.equal(alertTopic(null), '')
+  assert.equal(alertNoun('Cessna 172'), 'Cessna 172 alert')
+  assert.equal(alertNoun('Cessna 182 in Texas'), 'alert for Cessna 182 in Texas')
+  assert.equal(alertNoun('in South Carolina'), 'alert for partnerships in South Carolina')
+  assert.equal(alertNoun(''), 'alert')
+})
+
+test('digest: a location-only partnership alert never prints a dangling "in ..."', () => {
+  const { subject, html, text } = buildAlertDigestEmail({
+    context: 'in South Carolina',
+    newCount: 2,
+    dropCount: 0,
+    listingsUrl: 'https://clubhanger.com/partnerships?state=SC',
+    manageUrl: 'https://clubhanger.com/alerts/manage',
+    unsubscribeUrl: 'https://clubhanger.com/u',
+  })
+  assert.equal(subject, '2 new listings — partnerships in South Carolina on ClubHanger')
+  assert.match(html, /matching your alert for partnerships in South Carolina on ClubHanger this week/)
+  assert.match(html, />\s*View listings\s*</)
+  assert.match(text, /matching your alert for partnerships in South Carolina/)
 })

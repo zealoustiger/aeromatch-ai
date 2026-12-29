@@ -256,7 +256,6 @@ export default async function PartnershipsPage({
       <PartnershipLaunchBanner
         visitorState={visitorRegion}
         seekerCount={seekerCount}
-        sourcePath="/partnerships"
       />
 
       <div className="flex flex-col gap-8 lg:flex-row">

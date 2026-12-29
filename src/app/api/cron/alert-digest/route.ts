@@ -28,7 +28,7 @@ import { getStateBySlug, getMakeBySlug, getMakeModel, SEO_MAKE_MODELS } from '@/
 import { SITE_URL } from '@/lib/seo'
 import { matchesModelFilter } from '@/lib/seekerModelFilter'
 import { hasRecentPriceDrop, isMeaningfulPriceDrop } from '@/lib/priceDrops'
-import { intervalDaysFor, isDigestDue, normalizeFrequency, shouldOfferDailyUpgrade } from '@/lib/alertFrequency'
+import { digestWindowStart, intervalDaysFor, isDigestDue, normalizeFrequency, shouldOfferDailyUpgrade } from '@/lib/alertFrequency'
 import { pickRealPhoto, getPlaceholderPhoto } from '@/lib/aircraftPhotos'
 import { rehostSamplePhotos } from '@/lib/emailPhotoCache'
 import { formatShareType } from '@/lib/utils'
@@ -37,6 +37,7 @@ import { filterToGoodDeals, compVsMarket, buildFamilyPriceMap } from '@/lib/airc
 import { rankSamplesByDealQuality } from '@/lib/dealRanking'
 import { parseGradeFilter, gradeQueryPlan, type Grade } from '@/lib/listingQuality'
 import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassify'
+import { partnershipEmailTitle } from '@/lib/partnershipEmailTitle'
 import { applyPartnershipModelFilter } from '@/lib/partnershipModelFilter'
 import { getCrossSellSuggestion } from '@/lib/alertCrossSell'
 import { dedupeDigestSectionSamples } from '@/lib/alertDigestDedupe'
@@ -1081,6 +1082,7 @@ async function resolveListingWatch(
 
 type PartnershipSampleRow = {
   id: string
+  title?: string | null
   make: string | null
   model: string | null
   year: number | null
@@ -1100,13 +1102,14 @@ function toPartnershipDigestSample(
 ): AlertDigestSample {
   const realPhoto = pickRealPhoto(row.images)
   return {
-    title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Partnership',
+    title: partnershipEmailTitle(row),
     photoUrl: realPhoto ?? getPlaceholderPhoto(row.make ?? ''),
     isPlaceholder: !realPhoto,
     make: row.make,
     year: row.year,
     ttaf: null,
-    shareType: row.share_type ? formatShareType(row.share_type) : null,
+    // "Other" tells a reader nothing, so the card leaves it out.
+    shareType: row.share_type && row.share_type !== 'other' ? formatShareType(row.share_type) : null,
     registration: row.registration ?? null,
     location: row.city && row.state ? `${row.city}, ${row.state}` : row.home_airport,
     price: row.buy_in_price,
@@ -1134,7 +1137,7 @@ export async function fetchNewPartnershipSamples(
 ): Promise<AlertDigestSample[]> {
   let q = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration')
+    .select('id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration')
     .eq('status', 'active')
     .gte('created_at', since)
     .order('created_at', { ascending: false })
@@ -1169,7 +1172,7 @@ async function fetchPartnershipPriceDropSamples(
 ): Promise<AlertDigestSample[]> {
   let q: any = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, previous_buy_in_price, share_type, images, home_airport, city, state, registration, buy_in_price_changed_at')
+    .select('id, title, make, model, year, buy_in_price, previous_buy_in_price, share_type, images, home_airport, city, state, registration, buy_in_price_changed_at')
     .eq('status', 'active')
     .gte('buy_in_price_changed_at', since)
     .not('previous_buy_in_price', 'is', null)
@@ -1230,8 +1233,8 @@ async function resolvePartnershipWatch(
   targetPrice?: number | null
 ): Promise<ListingWatchResult> {
   const fullCols =
-    'id, make, model, year, buy_in_price, previous_buy_in_price, buy_in_price_changed_at, share_type, images, home_airport, city, state, registration, status'
-  const baseCols = 'id, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration, status'
+    'id, title, make, model, year, buy_in_price, previous_buy_in_price, buy_in_price_changed_at, share_type, images, home_airport, city, state, registration, status'
+  const baseCols = 'id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration, status'
 
   type Row = PartnershipSampleRow & {
     status: string | null
@@ -1518,13 +1521,15 @@ async function sendStrandedPendingReminders(
 export async function markDigestSent(
   supabase: ReturnType<typeof createAdminClient>,
   rows: { id: string; digest_sends_count?: number }[],
-  nowIso: string
+  nowIso: string,
+  /** False when the alert pause held the email: the window still advances, but
+   *  a held email must not count as one the subscriber received and ignored
+   *  (`getDormantSubscribers` would write to them saying so). */
+  delivered = true
 ): Promise<void> {
   for (const row of rows) {
-    const payload: Record<string, unknown> = {
-      last_digest_at: nowIso,
-      digest_sends_count: (row.digest_sends_count ?? 0) + 1,
-    }
+    const payload: Record<string, unknown> = { last_digest_at: nowIso }
+    if (delivered) payload.digest_sends_count = (row.digest_sends_count ?? 0) + 1
     let { error } = await supabase.from('alerts').update(payload).eq('id', row.id)
     if (error?.message?.includes('digest_sends_count')) {
       delete payload.digest_sends_count
@@ -2112,8 +2117,10 @@ export async function GET(req: NextRequest) {
       await resolveAircraftAirportState(supabase, target)
     }
 
-    // "Since when?" — use last_digest_at if present; else the signup date.
-    const since = alert.last_digest_at ?? alert.created_at ?? minWindowStart
+    // "Since when?" — last_digest_at if present, else the signup date, but never
+    // further back than one cadence plus a week (see digestWindowStart), so an
+    // alert that sat paused for months can't mail its whole back catalogue.
+    const since = digestWindowStart(alert.last_digest_at ?? alert.created_at, frequency, nowIso)
 
     if (target.type === 'aircraft' && target.listingId) {
       const watch = await resolveListingWatch(supabase, target.listingId, since, alert.target_price)
@@ -2378,7 +2385,7 @@ export async function GET(req: NextRequest) {
 
       if (gate.attempted && (isTerminalSendOutcome(gate.value))) {
         // Update last_digest_at (+ digest_sends_count) so we don't re-send for the same window.
-        await markDigestSent(supabase, [{ id: alert.id, digest_sends_count: alert.digest_sends_count }], new Date().toISOString())
+        await markDigestSent(supabase, [{ id: alert.id, digest_sends_count: alert.digest_sends_count }], new Date().toISOString(), gate.value.sent)
         sent++
         emailsSent++
       }
@@ -2474,7 +2481,8 @@ export async function GET(req: NextRequest) {
       await markDigestSent(
         supabase,
         group.map((p) => ({ id: p.alert.id, digest_sends_count: p.alert.digest_sends_count })),
-        nowStamp
+        nowStamp,
+        gate.value.sent
       )
       sent += group.length
       emailsSent++

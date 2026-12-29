@@ -1,3 +1,4 @@
+import { partnershipEmailTitle } from './partnershipEmailTitle'
 import { createAdminClient } from './supabase-admin'
 import { getStateBySlug, getMakeBySlug, getMakeModel, STATE_NAMES, SITE_URL } from './seo'
 import { matchesModelFilter } from './seekerModelFilter'
@@ -730,6 +731,7 @@ async function previewAircraft(
 
 type PartnershipPreviewRow = {
   id: string
+  title: string | null
   make: string | null
   model: string | null
   year: number | null
@@ -748,7 +750,7 @@ async function previewPartnerships(
 ): Promise<AlertDigestPreview> {
   let q = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, share_type, images, home_airport, city, state', {
+    .select('id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state', {
       count: 'exact',
     })
     .eq('status', 'active')
@@ -764,12 +766,13 @@ async function previewPartnerships(
   const samples = ((data ?? []) as PartnershipPreviewRow[]).map((row) => {
     const realPhoto = pickRealPhoto(row.images)
     return {
-      title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Partnership',
+      title: partnershipEmailTitle(row),
       photoUrl: realPhoto ?? getPlaceholderPhoto(row.make ?? ''),
       isPlaceholder: !realPhoto,
       year: row.year,
       ttaf: null,
-      shareType: row.share_type ? formatShareType(row.share_type) : null,
+      // "Other" tells a reader nothing, so the card leaves it out.
+      shareType: row.share_type && row.share_type !== 'other' ? formatShareType(row.share_type) : null,
       location: row.city && row.state ? `${row.city}, ${row.state}` : row.home_airport,
       price: row.buy_in_price,
       url: `${SITE_URL}/partnerships/${row.id}`,

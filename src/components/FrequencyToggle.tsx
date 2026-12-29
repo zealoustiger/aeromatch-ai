@@ -116,7 +116,7 @@ export default function FrequencyToggle({
       {frequency === 'instant' ? (
         // Honest cadence copy — never claim real-time. The instant cron sweeps
         // roughly every 15 minutes (vercel.json: /api/cron/alert-instant).
-        <span className="shrink-0 text-xs text-slate-400">checked about every 15 min</span>
+        <span className="shrink-0 text-xs text-slate-400">checked once a day</span>
       ) : null}
       {frequency === 'weekly' ? (
         <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-slate-500">

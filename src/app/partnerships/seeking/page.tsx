@@ -204,7 +204,6 @@ export default async function SeekingPartnershipsPage({
         <PartnershipLaunchBanner
           visitorState={visitorRegion}
           seekerCount={seekerCount}
-          sourcePath="/partnerships/seeking"
         />
 
         {/* Quick-filter chip bar (mirrors /aircraft + /partnerships). */}

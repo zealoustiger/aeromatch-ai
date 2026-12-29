@@ -591,7 +591,6 @@ export default async function SeekerDetailPage({
       <PartnershipLaunchBanner
         visitorState={visitorRegion}
         seekerCount={seekerCount}
-        sourcePath={`/partnerships/seeking/${id}`}
       />
     </div>
   )

@@ -1,6 +1,6 @@
 /**
  * Per-alert digest cadence (GOAL.md: "digest vs instant options"). The live send
- * path is a single daily cron (`vercel.json`: `0 8 * * *`) gated per-alert by
+ * path is a single daily cron (`vercel.json`: `0 13 * * *`) gated per-alert by
  * `last_digest_at` — there's no event-driven/real-time trigger, so "instant" isn't
  * a real option today (offering it would be a fabricated capability). Scoped to
  * the three cadences the architecture actually supports: `daily` (send at most
@@ -38,6 +38,29 @@ export function normalizeFrequency(value: string | null | undefined): AlertFrequ
         ? 'instant'
         : 'weekly'
 }
+
+/** Days past one full cadence a digest may still look back, so a few missed
+ *  cron runs or a weekly `digest_day` choice lose nothing. */
+const DIGEST_LOOKBACK_GRACE_DAYS = 7
+
+/**
+ * Start of the window a digest covers: the alert's last send (or signup), but
+ * never more than one cadence plus a week ago. Without the cap, an alert that
+ * was paused for months would mail everything listed since, labelled "this week".
+ */
+export function digestWindowStart(
+  lastSentOrCreatedAt: string | null | undefined,
+  frequency: AlertFrequency,
+  nowIso: string
+): string {
+  const floorMs =
+    new Date(nowIso).getTime() - (INTERVAL_DAYS[frequency] + DIGEST_LOOKBACK_GRACE_DAYS) * 24 * 60 * 60 * 1000
+  const lastMs = lastSentOrCreatedAt ? new Date(lastSentOrCreatedAt).getTime() : NaN
+  return lastMs >= floorMs ? (lastSentOrCreatedAt as string) : new Date(floorMs).toISOString()
+}
+
+/** UTC hour the daily digest cron runs (`vercel.json`): 5 AM Pacific, 8 AM Eastern in winter. */
+const DIGEST_CRON_UTC_HOUR = 13
 
 const DAY_NAMES = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays']
 
@@ -136,10 +159,10 @@ export function describeLastDigest(
   digestDay?: number | null
 ): string {
   const dayName = frequency === 'weekly' ? digestDayName(normalizeDigestDay(digestDay)) : null
-  // Honest instant framing — it's a ~15-min sweep, not a daily/weekly "check".
+  // `alert-instant` runs once a day (vercel.json), so don't promise faster.
   const cadence =
     frequency === 'instant'
-      ? 'checked about every 15 min'
+      ? 'checked once a day'
       : dayName
         ? `checks weekly, ${dayName}`
         : `checks ${frequency}`
@@ -160,8 +183,7 @@ export function describeLastDigest(
  * "Next digest expected ~<when>" forward-looking counterpart to
  * `describeLastDigest` (GOAL.md: subscribers managing cadence should know
  * what's coming, not just what already happened). Scans forward day-by-day
- * from `nowIso`, at the daily cron's fixed run hour (`vercel.json`: `0 8 * *
- * *` UTC), reusing `isDigestDue` — the EXACT predicate the cron itself gates
+ * from `nowIso`, at the daily cron's fixed run hour (`DIGEST_CRON_UTC_HOUR`), reusing `isDigestDue` — the EXACT predicate the cron itself gates
  * sends on — so this can never claim a date the cron wouldn't actually send
  * on. Bounded to 40 days (past the longest `monthly` interval) so a
  * malformed/garbage timestamp can't loop forever; falls back to a plain
@@ -176,15 +198,14 @@ export function describeNextDigest(
   const now = new Date(nowIso)
   if (Number.isNaN(now.getTime())) return `Next digest: ~${frequency}`
 
-  // Instant isn't a day-scan cadence — the ~15-min sweep would resolve to a
-  // misleading "tomorrow morning" below (its interval is 0, so isDigestDue is
-  // always true). Name the real window instead.
-  if (frequency === 'instant') return 'Next check: ~within 15 min'
+  // Instant has its own once-a-day cron at a different hour, so the day scan
+  // below doesn't describe it. Name the real window instead.
+  if (frequency === 'instant') return 'Next check: within a day'
 
   for (let days = 1; days <= 40; days++) {
     const candidate = new Date(now)
     candidate.setUTCDate(candidate.getUTCDate() + days)
-    candidate.setUTCHours(8, 0, 0, 0)
+    candidate.setUTCHours(DIGEST_CRON_UTC_HOUR, 0, 0, 0)
     const candidateIso = candidate.toISOString()
     if (isDigestDue(lastDigestAt, frequency, candidateIso, digestDay)) {
       if (days === 1) return 'Next digest: ~tomorrow morning'
