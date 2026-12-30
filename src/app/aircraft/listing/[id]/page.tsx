@@ -46,6 +46,7 @@ import { gradeFromScore, gradeMeta } from '@/lib/listingQuality'
 import { pickRealPhoto } from '@/lib/aircraftPhotos'
 import { buildAircraftListingJsonLd } from '@/lib/aircraftJsonLd'
 import Breadcrumbs, { type Crumb } from '@/components/Breadcrumbs'
+import AdminListingViews from '@/components/AdminListingViews'
 import PhotoGallery from '@/components/PhotoGallery'
 import SaveListingButton from '@/components/SaveListingButton'
 import ShareListingButton from '@/components/ShareListingButton'
@@ -946,6 +947,7 @@ export default async function AircraftListingDetailPage({
 
               <h1 className="text-2xl font-bold text-slate-900">{p.title}</h1>
               <p className="mt-1 text-lg font-medium text-slate-500">{label}</p>
+              <AdminListingViews type="aircraft" id={p.id} viewerEmail={user?.email} />
 
               <div className="mt-4 flex flex-wrap gap-4 text-sm text-slate-500">
                 {p.location && (
