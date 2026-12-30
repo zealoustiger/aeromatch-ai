@@ -4,6 +4,7 @@ import { MOCK_SEEKERS } from '@/lib/mockData'
 import type { PartnershipSeeker } from '@/lib/types'
 import { parsePreferredModelTokens, matchesModelFilter } from './seekerModelFilter'
 import { evaluateSeekerTrust } from './seekerTrust'
+import { rankMemberFirst } from './memberFirst'
 
 export type SeekerFilters = {
   /** Multi-airport list (comma-joined ICAO codes), OR'd together. */
@@ -50,16 +51,14 @@ async function resolveSeekerAirports(f: SeekerFilters): Promise<string[]> {
   return codes
 }
 
-// Completeness-weighted ranking (mirrors `sortByTrust` in `AircraftSaleList.tsx` /
-// `partnershipsQuery.ts`, shipped there 2026-07-06 / 2026-06-20): a stable sort surfaces
-// fuller, more-trustworthy seeker listings first, with recency as the tie-break. Unlike
-// those two, `getSeekers` has no explicit sort param to preserve — this replaces the
-// plain newest-first order as the one and only ordering.
+// Real members' posts first (demo rows have no poster_id, see scripts/seed-seekers.mjs),
+// then fuller listings, then newest.
 function sortByTrust(seekers: PartnershipSeeker[]): PartnershipSeeker[] {
-  return seekers
-    .map((s, i) => ({ s, i, score: evaluateSeekerTrust(s).score }))
-    .sort((a, b) => b.score - a.score || a.i - b.i)
-    .map((x) => x.s)
+  return rankMemberFirst(
+    seekers,
+    (s) => s.poster_id != null,
+    (s) => evaluateSeekerTrust(s).score
+  )
 }
 
 /** Pilots-seeking listings matching the active filters (trust-ranked, recency tie-break).
