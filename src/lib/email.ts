@@ -1334,6 +1334,9 @@ export type AlertDigestSample = {
   /** Formatted share label (e.g. "1/4 Share") — partnership samples only.
    *  Rendered in place of `ttaf` (aircraft-only) in the specs line. */
   shareType?: string | null
+  /** Posted here by a real member, not a demo or an imported listing. Shows
+   *  the "Posted by a member" tag. */
+  memberPost?: boolean
   /** "Looking for" summary (e.g. "Cessna, Cirrus · 172, SR22") — seeker
    *  samples only. Takes priority over `shareType`/`ttaf` in the specs line;
    *  seekers have neither a share type nor a TTAF. */
@@ -1509,6 +1512,9 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
   const compLabelHtml = s.compLabel
     ? `<p style="margin:3px 0 0;"><span style="display:inline-block;background:${s.compBelowAvg ? '#ecfdf5' : '#f1f5f9'};color:${s.compBelowAvg ? '#047857' : '#475569'};padding:1px 7px;border-radius:9999px;font-size:11px;font-weight:600;">${escapeHtml(s.compLabel)}</span></p>`
     : ''
+  const memberHtml = s.memberPost
+    ? `<p style="margin:0 0 3px;"><span style="display:inline-block;background:#e0f2fe;color:#075985;padding:1px 7px;border-radius:9999px;font-size:11px;font-weight:600;">Posted by a member</span></p>`
+    : ''
   // Rendered as a sibling AFTER the card's own <a>, never nested inside it
   // (nested anchors are invalid HTML and unreliable across email clients).
   // Right-aligned + tiny so it reads as a quiet footer affordance, never
@@ -1535,6 +1541,7 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
           <tr>
             ${photoCell}
             <td valign="top" style="vertical-align:top;">
+              ${memberHtml}
               <p class="ch-heading" style="margin:0 0 3px;font-weight:700;font-size:14px;color:#0f172a;"><a class="ch-heading" href="${escapeAttr(s.url)}" style="color:#0f172a;text-decoration:none;">${escapeHtml(s.title)}</a></p>
               ${specs ? `<p class="ch-muted" style="margin:0 0 4px;font-size:12px;line-height:1.5;color:#64748b;">${specs}</p>` : ''}
               ${priceHtml ? `<p style="margin:0;">${priceHtml}</p>` : ''}
@@ -1679,13 +1686,14 @@ function buildAlertDigestEmailCore(opts: {
   // genuine new match (no price drops, no sample/first-send framing) and a
   // usable sample — never fabricate a title/price that isn't in the data, so
   // every other case falls back to the generic count-only subject above.
-  // When more than one listing is new, prefer a below-market deal sample
+  // When more than one listing is new, prefer a member's own post, then a
+  // below-market deal sample
   // (else the first) and name the honest remainder via `+ N more`, computed
   // from the real `newCount` — not `samples.length`, which is capped below
   // the true count.
   const standout =
     !isSample && !isFirstSend && opts.newCount >= 1 && opts.dropCount === 0 && samples.length >= 1
-      ? (samples.find((s) => s.compBelowAvg) ?? samples[0])
+      ? (samples.find((s) => s.memberPost && s.price != null) ?? samples.find((s) => s.compBelowAvg) ?? samples[0])
       : null
   const standoutMore = standout ? opts.newCount - 1 : 0
   const subject =

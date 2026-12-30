@@ -2804,3 +2804,21 @@ test('digest: a location-only partnership alert never prints a dangling "in ..."
   assert.match(html, />\s*View listings\s*</)
   assert.match(text, /matching your alert for partnerships in South Carolina/)
 })
+
+test("a member's own post is tagged and leads the subject over a cheaper import", () => {
+  const base = { photoUrl: null, isPlaceholder: false, year: 2022, ttaf: null, location: null, url: 'https://clubhanger.com/x' }
+  const { subject, html } = buildAlertDigestEmail({
+    context: 'Cirrus SR22',
+    newCount: 2,
+    dropCount: 0,
+    listingsUrl: 'https://clubhanger.com/aircraft',
+    manageUrl: 'https://clubhanger.com/m',
+    unsubscribeUrl: 'https://clubhanger.com/u',
+    samples: [
+      { ...base, title: '2010 Cirrus SR22', price: 200000, compLabel: '~40% below avg', compBelowAvg: true },
+      { ...base, title: '2022 Cirrus SR22-G6', price: 667000, memberPost: true },
+    ],
+  })
+  assert.match(subject, /2022 Cirrus SR22-G6 at \$667,000/)
+  assert.equal(html.match(/Posted by a member/g)?.length, 1)
+})

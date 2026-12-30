@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { sendEmail, buildAlertDigestEmail, isTerminalSendOutcome, type AlertDigestSample } from '@/lib/email'
 import { SITE_URL } from '@/lib/seo'
 import { digestWindowStart } from '@/lib/alertFrequency'
+import { memberCardsFirst } from '@/lib/memberPosts'
 import { SendPacer } from '@/lib/alertSendPacing'
 import { rehostSamplePhotos } from '@/lib/emailPhotoCache'
 import { getPlaceholderPhoto } from '@/lib/aircraftPhotos'
@@ -178,7 +179,7 @@ export async function GET(req: NextRequest) {
           : target.type === 'seeker'
             ? await fetchNewSeekerSamples(supabase, target, since)
             : await (async () => {
-                // `all` (site-wide capture) → aircraft first, top up with partnerships.
+                // `all` (site-wide capture) → members' posts lead, then aircraft, then partnerships.
                 const aircraftSamples = await fetchNewAircraftSamples(
                   supabase,
                   { type: 'aircraft' },
@@ -186,14 +187,8 @@ export async function GET(req: NextRequest) {
                   MAX_DIGEST_SAMPLES,
                   getFamilyPriceMap
                 )
-                if (aircraftSamples.length >= MAX_DIGEST_SAMPLES) return aircraftSamples
-                const partnershipSamples = await fetchNewPartnershipSamples(
-                  supabase,
-                  { type: 'partnership' },
-                  since,
-                  MAX_DIGEST_SAMPLES - aircraftSamples.length
-                )
-                return [...aircraftSamples, ...partnershipSamples]
+                const partnershipSamples = await fetchNewPartnershipSamples(supabase, { type: 'partnership' }, since)
+                return memberCardsFirst([...aircraftSamples, ...partnershipSamples]).slice(0, MAX_DIGEST_SAMPLES)
               })()
 
     const samplesWithWatch = await rehostSamplePhotos(
