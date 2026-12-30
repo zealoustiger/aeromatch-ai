@@ -2,6 +2,8 @@ import { createPublicSupabaseClient } from '@/lib/supabase-public'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { Partnership } from '@/lib/types'
 import { MOCK_PARTNERSHIPS } from '@/lib/mockData'
+import { rankMemberFirst } from '@/lib/memberFirst'
+import { isSeedProfile } from '@/lib/seedProfiles'
 
 /**
  * Shared fetch for the most-recent active partnerships.
@@ -30,8 +32,9 @@ export async function getLatestPartnerships(limit: number, photoOnly = false): P
       // then newest within each group.
       .order('image_is_placeholder', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: false })
-      .limit(limit)
-    return data ?? []
+      .limit(200)
+    // Members' own posts lead, however many newer imports there are.
+    return rankMemberFirst((data ?? []) as Partnership[], (p) => p.poster_id != null && !isSeedProfile(p)).slice(0, limit)
   } catch {
     return []
   }

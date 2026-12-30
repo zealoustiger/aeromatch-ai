@@ -1,3 +1,4 @@
+import { radiusBox } from '@/lib/radiusBox'
 import { createPublicSupabaseClient } from './supabase-public'
 
 export function haversineNm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -11,10 +12,13 @@ export function haversineNm(lat1: number, lng1: number, lat2: number, lng2: numb
 }
 
 const MILES_PER_NM = 1.15078
+const AIRPORT_PAGE = 1000
+const MAX_AIRPORT_CODES = 300
 
 /**
  * Returns ICAO codes of all airports within `radiusMiles` statute miles of `homeIcao`.
- * Always includes `homeIcao` itself even if not in the airports table.
+ * Always includes `homeIcao` itself even if not in the airports table. Past 300
+ * codes, only airports with an active partnership or pilot listing are returned.
  */
 export async function getAirportsWithinRadius(
   homeIcao: string,
@@ -32,14 +36,52 @@ export async function getAirportsWithinRadius(
 
   const radiusNm = radiusMiles / MILES_PER_NM
 
-  const { data: all } = await supabase.from('airports').select('icao, lat, lng')
+  // The airports table holds ~17k rows and Supabase returns at most 1,000 per
+  // request, so reading it unscoped silently dropped most nearby fields. Ask only
+  // for a box around home, then page through it.
+  const box = radiusBox(home.lat, home.lng, radiusNm)
+  const all: { icao: string; lat: number; lng: number }[] = []
+  for (let from = 0; ; from += AIRPORT_PAGE) {
+    let query = supabase
+      .from('airports')
+      .select('icao, lat, lng')
+      .gte('lat', box.minLat)
+      .lte('lat', box.maxLat)
+    if (box.minLng != null && box.maxLng != null) {
+      query = query.gte('lng', box.minLng).lte('lng', box.maxLng)
+    }
+    const { data } = await query.order('icao').range(from, from + AIRPORT_PAGE - 1)
+    all.push(...(data ?? []))
+    if (!data || data.length < AIRPORT_PAGE) break
+  }
 
-  const nearby = (all ?? [])
+  const nearby = all
     .filter((a) => haversineNm(home.lat, home.lng, a.lat, a.lng) <= radiusNm)
-    .map((a) => a.icao as string)
+    .map((a) => a.icao)
 
   if (!nearby.includes(homeIcao.toUpperCase())) nearby.push(homeIcao.toUpperCase())
-  return nearby
+  return nearby.length > MAX_AIRPORT_CODES ? keepAirportsWithListings(nearby, homeIcao.toUpperCase()) : nearby
+}
+
+/**
+ * Callers put these codes in a query string, and a 200-mile radius can hold
+ * thousands of them, more than a URL can carry. For long lists keep only the
+ * airports an active partnership or pilot listing uses; the rest can't match.
+ */
+async function keepAirportsWithListings(codes: string[], home: string): Promise<string[]> {
+  const supabase = await createPublicSupabaseClient()
+  const [parts, seekers] = await Promise.all([
+    supabase.from('partnerships').select('home_airport').eq('status', 'active').limit(1000),
+    // `*` because additional_airports may be missing on an older schema.
+    supabase.from('partnership_seekers').select('*').eq('status', 'active').limit(1000),
+  ])
+  const used = new Set<string>([home])
+  for (const r of parts.data ?? []) if (r.home_airport) used.add(String(r.home_airport).toUpperCase())
+  for (const r of seekers.data ?? []) {
+    if (r.home_airport) used.add(String(r.home_airport).toUpperCase())
+    for (const a of (r.additional_airports as string[] | null) ?? []) used.add(a.toUpperCase())
+  }
+  return codes.filter((c) => used.has(c))
 }
 
 /**
