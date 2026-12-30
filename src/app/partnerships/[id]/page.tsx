@@ -21,6 +21,7 @@ import AviatorAvatar from '@/components/AviatorAvatar'
 import { isSeedProfile, personaFromPartnership } from '@/lib/seedProfiles'
 import PosterAttribution from '@/components/PosterAttribution'
 import { getPublicProfile } from '@/lib/publicProfile'
+import AdminListingViews from '@/components/AdminListingViews'
 import ListingViewTracker from '@/components/ListingViewTracker'
 import RecentlyViewedTracker from '@/components/RecentlyViewedTracker'
 import ReportListing from '@/components/ReportListing'
@@ -693,6 +694,7 @@ export default async function PartnershipDetailPage({
 
               <h1 className="text-2xl font-bold text-slate-900">{p.title}</h1>
               <p className="mt-1 text-lg font-medium text-slate-500">{aircraft}</p>
+              <AdminListingViews type="partnership" id={p.id} viewerEmail={user?.email} />
 
               <div className="mt-4 flex flex-wrap gap-4 text-sm text-slate-500">
                 <span className="flex items-center gap-1.5">
