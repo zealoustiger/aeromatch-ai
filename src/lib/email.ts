@@ -96,6 +96,9 @@ const ALLOWLIST_EXEMPT_TYPES = new Set([
   'new-message',
   'seed-inquiry',
   'message-reminder',
+  // Opens one kind of alert to everyone without lifting the pause on the rest,
+  // e.g. EMAIL_OPEN_TYPES=match-alert.
+  ...(process.env.EMAIL_OPEN_TYPES ?? '').split(',').map((t) => t.trim()).filter(Boolean),
 ])
 
 /**
@@ -1287,7 +1290,7 @@ function emailColorSchemeHead(): string {
  * links — those tokens must stay byte-exact for the route to resolve them.
  * Falls back to the raw URL if it isn't parseable as an absolute URL.
  */
-function withUtm(url: string, campaign: 'confirm' | 'digest' | 'price_drop' | 'combined' | 'widen' | 'repermission'): string {
+function withUtm(url: string, campaign: 'confirm' | 'digest' | 'price_drop' | 'combined' | 'widen' | 'repermission' | 'match'): string {
   try {
     const u = new URL(url)
     u.searchParams.set('utm_source', 'alert_email')
@@ -1392,6 +1395,9 @@ export type AlertDigestSample = {
    *  relative to what the subscriber actually searched, not some unstated
    *  reference point. */
   fromIcao?: string | null
+  /** Match emails only: why this fits, and what the reader should check. */
+  why?: string[]
+  check?: string[]
 }
 
 /**
@@ -1530,6 +1536,11 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
     ? `<p style="margin:4px 0 0;"><a href="${escapeAttr(s.watchUrl)}" style="font-size:11px;font-weight:600;color:#0284c7;text-decoration:none;">Watch this listing &rarr;</a></p>`
     : ''
 
+  const fitHtml = [
+    s.why?.length ? `<p class="ch-text" style="margin:6px 0 0;font-size:12px;line-height:1.5;color:#334155;"><strong>Why it fits:</strong> ${escapeHtml(s.why.join('. '))}.</p>` : '',
+    s.check?.length ? `<p class="ch-muted" style="margin:3px 0 0;font-size:12px;line-height:1.5;color:#64748b;"><strong>Check:</strong> ${escapeHtml(s.check.join('. '))}.</p>` : '',
+  ].join('')
+
   // Table-based, not flexbox: Outlook on Windows renders through Word, which
   // ignores `display:flex` entirely — the old flex card collapsed there,
   // stacking a full-width photo above the copy. A `role="presentation"` table
@@ -1547,6 +1558,7 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
               ${priceHtml ? `<p style="margin:0;">${priceHtml}</p>` : ''}
               ${compLabelHtml}
               ${alsoMatchesNote}
+              ${fitHtml}
             </td>
           </tr>
         </table>
@@ -2103,48 +2115,107 @@ export function buildCombinedAlertDigestEmail(
   }
 }
 
+/** Some pilots write their whole story in the title. */
+function clip(title: string, max = 90): string {
+  if (title.length <= max) return title
+  return `${title.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,.(]+$/, '')}…`
+}
+
 /**
- * Build the "new matches on your listing" email for a partnership/seeker owner.
- * `listingLabel` is the owner's own listing (e.g. "your 2004 Cessna 172S Skyhawk
- * partnership"); `otherSideLabel` names what showed up (e.g. "pilots seeking a
- * partnership" / "partnerships"). Unlike the search-alert digest this has no
- * unsubscribe link — it's tied to the owner's own active listing, the same
- * unprompted-but-relevant precedent as the existing new-message notification.
+ * Match email for one person's own post: a pilot looking for a share gets
+ * partnerships that may fit, an owner gets pilots that may fit. They didn't ask
+ * for it, so it says why it came and has a one-click opt-out.
  */
 export function buildMatchAlertEmail(opts: {
-  listingLabel: string
-  otherSideLabel: string
-  count: number
-  matchesUrl: string
+  side: 'pilot' | 'owner'
+  /** The recipient's own post, as titled on the site. */
+  postTitle: string
+  postUrl: string
+  /** Best matches first; `total` may be higher. */
+  matches: AlertDigestSample[]
+  total: number
+  browseUrl: string
+  unsubscribeUrl: string
 }): { subject: string; html: string; text: string } {
-  const countLabel = opts.count === 1 ? `1 new match` : `${opts.count} new matches`
-  const subject = `${countLabel} for ${opts.listingLabel} on ClubHanger`
+  const { side, total } = opts
+  const matches = opts.matches.map((m) => ({ ...m, title: clip(m.title), url: withUtm(m.url, 'match') }))
+  const postTitle = clip(opts.postTitle)
+  const first = matches[0]
+  const thing = side === 'pilot' ? (total === 1 ? 'partnership' : 'partnerships') : total === 1 ? 'pilot' : 'pilots'
+  const heading = `${total} ${thing} ${side === 'pilot' ? 'that' : 'who'} may fit`
+  const subject =
+    side === 'pilot'
+      ? `${total === 1 ? 'A partnership' : `${total} partnerships`} that may fit: ${first.title}${total > 1 ? ' and more' : ''}`
+      : `${total === 1 ? 'A pilot who' : `${total} pilots who`} may fit your partnership`
+  const intro =
+    side === 'pilot'
+      ? `We compared your post, “${postTitle}”, with the partnerships on ClubHanger.`
+      : `We compared your listing, “${postTitle}”, with pilots looking for a share on ClubHanger.`
+  const outro =
+    side === 'pilot'
+      ? `Open ${total === 1 ? 'it' : 'any of them'} to see the details and how to get in touch.`
+      : `Open ${total === 1 ? 'the pilot’s post' : 'a pilot’s post'} to read more and send a message.`
+  const more = total - matches.length
+  const browseUrl = withUtm(opts.browseUrl, 'match')
+  const cta =
+    total === 1
+      ? { url: first.url, label: side === 'pilot' ? 'View this partnership' : 'View this pilot' }
+      : { url: browseUrl, label: side === 'pilot' ? 'Browse partnerships' : 'Browse pilots' }
+  const reason = `You’re receiving this because you posted on ClubHanger. We email you once about each match.`
 
   const html = `<!doctype html>
 <html>
   <head>${emailColorSchemeHead()}</head>
-  <body class="ch-body" style="margin:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <body class="ch-body" style="margin:0;background:#faf7f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    ${preheaderHtml(first.why?.length ? `${first.title}: ${first.why.join('. ')}.` : intro)}
     <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
-      <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 12px;">${escapeHtml(countLabel)}</h1>
-      <p class="ch-text" style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 20px;">
-        There ${opts.count === 1 ? 'is' : 'are'} ${escapeHtml(countLabel)} for ${escapeHtml(opts.listingLabel)} among ${escapeHtml(opts.otherSideLabel)} on ClubHanger.
-      </p>
-      <p style="margin:0 0 24px;">
-        <a href="${escapeAttr(opts.matchesUrl)}"
-           style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
-          View your matches
-        </a>
-      </p>
-      <p class="ch-muted" style="font-size:12px;line-height:1.6;color:#94a3b8;margin:16px 0 0;">
-        You&rsquo;re receiving this because you have an active listing on ClubHanger.
+      <p class="ch-brand" style="margin:0 0 20px;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#0284c7;">ClubHanger</p>
+      <div class="ch-card" style="background:#ffffff;border:1px solid #ece6dc;border-radius:16px;padding:24px;box-shadow:0 1px 2px rgba(31,24,12,0.04),0 4px 12px rgba(31,24,12,0.06);">
+        <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 10px;">${escapeHtml(heading)}</h1>
+        <p class="ch-muted" style="font-size:14px;line-height:1.6;color:#64748b;margin:0 0 12px;">${escapeHtml(intro)}</p>
+        <div style="margin:0 0 16px;">${matches.map((m) => sampleCardHtml(m)).join('')}</div>
+        ${more > 0 ? `<p class="ch-muted" style="font-size:13px;color:#64748b;margin:0 0 12px;">Plus ${more} more on ClubHanger.</p>` : ''}
+        <p class="ch-text" style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 16px;">${outro}</p>
+        <p style="margin:0;">
+          <a href="${escapeAttr(cta.url)}"
+             style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
+            ${cta.label}
+          </a>
+        </p>
+      </div>
+      <p class="ch-muted" style="font-size:12px;line-height:1.6;color:#a89f8e;margin:20px 4px 0;">
+        ${reason}
+        <a href="${escapeAttr(opts.postUrl)}" style="color:#a89f8e;">See your post</a>
+        &middot;
+        <a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:#a89f8e;">Stop match emails</a>.
       </p>
     </div>
   </body>
 </html>`
 
-  const text = `${countLabel} for ${opts.listingLabel} on ClubHanger.
+  const lines = matches.map((m) => {
+    const facts = [...sampleSpecsParts(m), samplePriceText(m)].filter(Boolean).join(' · ')
+    return [
+      `${m.title}${m.memberPost ? ' (posted by a member)' : ''}`,
+      facts,
+      m.why?.length ? `Why it fits: ${m.why.join('. ')}.` : '',
+      m.check?.length ? `Check: ${m.check.join('. ')}.` : '',
+      m.url,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  })
+  const text = `${heading}
 
-View your matches: ${opts.matchesUrl}`
+${intro}
+
+${lines.join('\n\n')}
+${more > 0 ? `\nPlus ${more} more: ${browseUrl}\n` : ''}
+${outro}
+
+${reason}
+Your post: ${opts.postUrl}
+Stop match emails: ${opts.unsubscribeUrl}`
 
   return { subject, html, text }
 }

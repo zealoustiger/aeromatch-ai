@@ -12,6 +12,7 @@ import {
   buildAlertDigestEmail,
   buildCombinedAlertDigestEmail,
   buildMatchAlertEmail,
+  type AlertDigestSample,
 } from '@/lib/email'
 import { getAlertDigestPreview } from '@/lib/alertMatchCounts'
 import { createAdminClient } from '@/lib/supabase-admin'
@@ -26,6 +27,21 @@ export const dynamic = 'force-dynamic'
 
 const SITE_URL = 'https://clubhanger.com'
 const PLACEHOLDER_NOTE = 'Static placeholder data — no real listing/message behind this preview.'
+
+const MATCH_SAMPLE: AlertDigestSample = {
+  title: 'IFR pilot looking for a 1/3 share',
+  photoUrl: null,
+  isPlaceholder: false,
+  year: null,
+  ttaf: null,
+  lookingFor: '250 hours · PPL, IFR',
+  location: 'San Jose, CA',
+  price: null,
+  url: `${SITE_URL}/partnerships/seeking`,
+  memberPost: true,
+  why: ['About 27 miles from KSQL', 'Asked for a 1/3 share'],
+  check: ['No budget is listed'],
+}
 
 type Built = { subject: string; html: string; text: string }
 type Entry = { name: string; purpose: string; dataNote: string; built: Built }
@@ -230,14 +246,34 @@ export default async function EmailTemplateGalleryPage() {
       }),
     },
     {
-      name: 'buildMatchAlertEmail',
-      purpose: 'Tells an owner their own posted listing has new matches on the other side (e.g. seekers).',
+      name: 'buildMatchAlertEmail (pilot)',
+      purpose: 'Daily: partnerships that may fit a member’s own “looking for a share” post.',
       dataNote: PLACEHOLDER_NOTE,
       built: buildMatchAlertEmail({
-        listingLabel: 'your 2015 Cessna 172S Skyhawk partnership',
-        otherSideLabel: 'pilots seeking a partnership',
-        count: 3,
-        matchesUrl: `${SITE_URL}/partnerships/preview/matches`,
+        side: 'pilot',
+        postTitle: 'IFR pilot looking for a 1/3 share',
+        postUrl: `${SITE_URL}/partnerships/seeking`,
+        matches: (partnershipPreview?.samples.length ? partnershipPreview.samples : [MATCH_SAMPLE]).slice(0, 1).map((m) => ({
+          ...m,
+          why: ['About 27 miles from KRHV', '1/3 share, a size you asked for'],
+        })),
+        total: 1,
+        browseUrl: `${SITE_URL}/partnerships`,
+        unsubscribeUrl: `${SITE_URL}/api/match-emails/unsubscribe?token=preview`,
+      }),
+    },
+    {
+      name: 'buildMatchAlertEmail (owner)',
+      purpose: 'Daily: pilots who may fit a member’s own partnership.',
+      dataNote: PLACEHOLDER_NOTE,
+      built: buildMatchAlertEmail({
+        side: 'owner',
+        postTitle: '2000 Cessna 182S 1/3 share',
+        postUrl: `${SITE_URL}/partnerships`,
+        matches: [MATCH_SAMPLE],
+        total: 1,
+        browseUrl: `${SITE_URL}/partnerships/seeking`,
+        unsubscribeUrl: `${SITE_URL}/api/match-emails/unsubscribe?token=preview`,
       }),
     },
   ]

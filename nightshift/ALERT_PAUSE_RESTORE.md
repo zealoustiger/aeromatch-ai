@@ -46,3 +46,15 @@ update alerts set status = 'confirmed' where id in (
 All five were `status='confirmed'` before the pause. Rows left untouched:
 zealoustiger@gmail.com (allowlisted) and all `pending` rows (never emailable
 until confirmed, and the code gate covers them once deployed).
+
+## Daily match emails (separate switch)
+
+`/api/cron/match-alert-digest` emails pilots about partnerships that may fit their post, and
+owners about pilots who may fit theirs. It sends nothing until both of these are done:
+
+1. Run the "Daily match emails" block at the end of `supabase/schema.sql`. It adds four columns
+   and two private tables, and changes no existing data.
+2. Set `EMAIL_OPEN_TYPES=match-alert` in Vercel and redeploy. This opens match emails only; every
+   other alert stays paused. Remove it to stop them again.
+
+Existing matches count, so the first run after step 2 emails everything that fits today.

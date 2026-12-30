@@ -31,7 +31,7 @@ function formatDate(iso: string | null | undefined): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// Owners of `partnerships`/`partnership_seekers` get a weekly automatic email when a
+// Owners of `partnerships`/`partnership_seekers` get an automatic email (checked daily) when a
 // genuinely new match appears on the other side (see `/api/cron/match-alert-digest`).
 // `match_alert_last_sent_at` and `match_alert_opt_out` aren't guaranteed migrated on
 // every environment yet — and may land in separate migrations — so this cascades

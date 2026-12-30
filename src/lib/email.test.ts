@@ -2648,12 +2648,7 @@ test('every HTML email builder opts into light+dark color-scheme support', () =>
       inquirerEmail: 'buyer@example.com',
       body: 'Interested in your listing.',
     }).html,
-    buildMatchAlertEmail({
-      listingLabel: 'your 2004 Cessna 172S Skyhawk partnership',
-      otherSideLabel: 'pilots seeking a partnership',
-      count: 2,
-      matchesUrl: 'https://clubhanger.com/partnerships/p-1',
-    }).html,
+    buildMatchAlertEmail(MATCH_EMAIL).html,
     buildAdminAlertFunnelEmail(ADMIN_FUNNEL_BASE, 'https://clubhanger.com/admin/alerts').html,
   ]
 
@@ -2821,4 +2816,34 @@ test("a member's own post is tagged and leads the subject over a cheaper import"
   })
   assert.match(subject, /2022 Cirrus SR22-G6 at \$667,000/)
   assert.equal(html.match(/Posted by a member/g)?.length, 1)
+})
+
+const MATCH_EMAIL: Parameters<typeof buildMatchAlertEmail>[0] = {
+  side: 'pilot',
+  postTitle: 'IFR pilot seeking a <1/3> share',
+  postUrl: 'https://clubhanger.com/partnerships/seeking/s-1',
+  matches: [
+    {
+      title: '2000 Cessna 182S 1/3 Share', photoUrl: null, isPlaceholder: false, year: 2000, ttaf: null,
+      location: 'San Carlos, CA', price: 40000, url: 'https://clubhanger.com/partnerships/p-1',
+      why: ['About 27 miles from KRHV'], check: ['No buy-in price is listed'],
+    },
+  ],
+  total: 1,
+  browseUrl: 'https://clubhanger.com/partnerships',
+  unsubscribeUrl: 'https://clubhanger.com/api/match-emails/unsubscribe?token=t',
+}
+
+test('match email: says why it fits, links the match, and can be stopped', () => {
+  const one = buildMatchAlertEmail(MATCH_EMAIL)
+  assert.equal(one.subject, 'A partnership that may fit: 2000 Cessna 182S 1/3 Share')
+  for (const part of [one.html, one.text]) {
+    assert.match(part, /About 27 miles from KRHV/)
+    assert.match(part, /partnerships\/p-1\?utm_source=alert_email/)
+    assert.match(part, /match-emails\/unsubscribe\?token=t/)
+  }
+  assert.match(one.html, /&lt;1\/3&gt;/)
+  const many = buildMatchAlertEmail({ ...MATCH_EMAIL, side: 'owner', total: 7 })
+  assert.equal(many.subject, '7 pilots who may fit your partnership')
+  assert.match(many.text, /Plus 6 more/)
 })

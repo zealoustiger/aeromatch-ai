@@ -1345,3 +1345,28 @@ create policy "threads_participant_update" on threads
   with check (auth.uid() = inquirer_id or auth.uid() = owner_id);
 revoke update on threads from authenticated, anon;
 grant update (last_message_at, last_message_sender_id, inquirer_read_at, owner_read_at) on threads to authenticated;
+
+-- ── Daily match emails  (migration: match_emails — PENDING, needs Brian's OK)
+-- The match-alert-digest cron sends nothing until all of this exists. Both
+-- tables are server-only: RLS is on with no policies.
+alter table partnerships add column if not exists match_alert_last_sent_at timestamptz;
+alter table partnership_seekers add column if not exists match_alert_last_sent_at timestamptz;
+alter table partnerships add column if not exists match_alert_opt_out boolean not null default false;
+alter table partnership_seekers add column if not exists match_alert_opt_out boolean not null default false;
+-- One row per match already emailed to one side, so nobody hears of it twice.
+create table if not exists match_email_pairs (
+  seeker_id uuid not null references partnership_seekers(id) on delete cascade,
+  partnership_id uuid not null references partnerships(id) on delete cascade,
+  side text not null check (side in ('pilot', 'owner')),
+  sent_at timestamptz not null default now(),
+  primary key (seeker_id, partnership_id, side)
+);
+-- Opt-out per address, kept apart from the posts because those are public.
+create table if not exists match_email_prefs (
+  email text primary key,
+  token uuid not null unique default gen_random_uuid(),
+  opted_out_at timestamptz,
+  created_at timestamptz not null default now()
+);
+alter table match_email_pairs enable row level security;
+alter table match_email_prefs enable row level security;
