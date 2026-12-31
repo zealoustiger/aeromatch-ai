@@ -105,31 +105,28 @@ async function applyFrequencyStep(token: string): Promise<boolean> {
   }
 }
 
-// GET-only — every digest/price-drop email footer links here directly with
-// the row's `unsubscribe_token` (or, from a combined digest, every covered
-// alert's token comma-joined): with no `dir` (or `dir=weekly`) for the
-// daily-only "fewer emails" link, `dir=monthly` for the weekly-only "fewer
-// emails" link, `dir=daily` for the weekly-only "switch to daily" upgrade
-// nudge, or `dir=step` for the combined digest's "Get fewer emails" link
-// (see `applyFrequencyStep`). Mirrors `/api/alerts/unsubscribe`'s GET
-// redirect pattern. Defaults to `weekly` so every link already sent before
-// this change keeps working byte-for-byte.
+// Alert email footers link here with the row's `unsubscribe_token` (or, from a
+// combined digest, every covered alert's token comma-joined). `dir` is `weekly`
+// (the default, so links already sent keep working), `monthly`, `daily` for the
+// "switch to daily" nudge, or `step` for the combined digest (`applyFrequencyStep`).
+const statusUrl = (state: string, token?: string) =>
+  `${SITE_URL}/alerts/status?state=${state}${token ? `&token=${encodeURIComponent(token)}` : ''}`
+
+function readDir(req: NextRequest): AlertFrequency | 'step' {
+  const raw = req.nextUrl.searchParams.get('dir')
+  return raw === 'daily' || raw === 'monthly' || raw === 'step' ? raw : 'weekly'
+}
+
+/** Opening the link only shows a page with a button, since email scanners open links too. */
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
-  const rawDir = req.nextUrl.searchParams.get('dir')
-  const dest = (state: string) =>
-    NextResponse.redirect(
-      `${SITE_URL}/alerts/status?state=${state}${(state === 'weekly' || state === 'daily' || state === 'monthly' || state === 'fewer') && token ? `&token=${encodeURIComponent(token)}` : ''}`
-    )
+  return NextResponse.redirect(token ? statusUrl(`confirm-${readDir(req)}`, token) : statusUrl('invalid'))
+}
 
-  if (!token) return dest('invalid')
-
-  if (rawDir === 'step') {
-    const ok = await applyFrequencyStep(token)
-    return dest(ok ? 'fewer' : 'invalid')
-  }
-
-  const dir: AlertFrequency = rawDir === 'daily' ? 'daily' : rawDir === 'monthly' ? 'monthly' : 'weekly'
-  const ok = await applyFrequency(token, dir)
-  return dest(ok ? dir : 'invalid')
+/** That page's button. */
+export async function POST(req: NextRequest) {
+  const token = req.nextUrl.searchParams.get('token')?.trim()
+  const dir = readDir(req)
+  const ok = !!token && (dir === 'step' ? await applyFrequencyStep(token) : await applyFrequency(token, dir))
+  return NextResponse.redirect(ok ? statusUrl(dir === 'step' ? 'fewer' : dir, token) : statusUrl('invalid'), 303)
 }

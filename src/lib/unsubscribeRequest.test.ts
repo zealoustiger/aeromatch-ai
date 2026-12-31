@@ -17,12 +17,14 @@ test('mail app one-click requests are not mistaken for the button', async () => 
   assert.equal(await isFromUnsubscribePage(post()), false)
 })
 
-test('opening an unsubscribe link never changes anything', () => {
+test('opening an email link never changes a subscription', () => {
   for (const [file, write] of [
-    ['alerts', 'applyUnsubscribe('],
-    ['match-emails', 'stopMatchEmails('],
+    ['alerts/unsubscribe', 'applyUnsubscribe('],
+    ['match-emails/unsubscribe', 'stopMatchEmails('],
+    ['alerts/snooze', 'snoozeAlertByToken('],
+    ['alerts/frequency', 'applyFrequency'],
   ]) {
-    const src = readFileSync(new URL(`../app/api/${file}/unsubscribe/route.ts`, import.meta.url), 'utf8')
+    const src = readFileSync(new URL(`../app/api/${file}/route.ts`, import.meta.url), 'utf8')
     const get = src.slice(src.indexOf('export async function GET'), src.indexOf('export async function POST'))
     assert.ok(get.length > 0)
     assert.ok(!get.includes(write), `${file} GET must not call ${write}`)

@@ -47,6 +47,41 @@ const STATES = {
     title: 'Stop match emails?',
     body: "Tap the button and we'll stop emailing you about matches for your posts. Your posts stay up.",
   },
+  'confirm-snooze': {
+    icon: Moon,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Snooze for 30 days?',
+    body: 'Nothing has changed yet. Tap the button to pause these alert emails for 30 days. They start again on their own.',
+  },
+  'confirm-weekly': {
+    icon: MailOpen,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Switch to weekly emails?',
+    body: 'Nothing has changed yet. Tap the button to get these alerts at most once a week.',
+  },
+  'confirm-monthly': {
+    icon: MailOpen,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Switch to monthly emails?',
+    body: 'Nothing has changed yet. Tap the button to get these alerts at most once a month.',
+  },
+  'confirm-daily': {
+    icon: MailOpen,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Switch to daily emails?',
+    body: 'Nothing has changed yet. Tap the button to check for new matches once a day.',
+  },
+  'confirm-step': {
+    icon: MailOpen,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Get fewer emails?',
+    body: 'Nothing has changed yet. Tap the button and daily alerts become weekly, and weekly alerts become monthly.',
+  },
   unsubscribed: {
     icon: BellOff,
     tint: 'text-slate-500',
@@ -142,6 +177,18 @@ const STATES = {
 
 type StateKey = keyof typeof STATES
 
+// Email links that change something land on one of these first: a page whose
+// button makes the change. Email scanners open links, but don't tap buttons.
+const CONFIRM: Partial<Record<StateKey, { action: string; label: string }>> = {
+  unsubscribe: { action: '/api/alerts/unsubscribe', label: 'Unsubscribe' },
+  'match-unsubscribe': { action: '/api/match-emails/unsubscribe', label: 'Stop match emails' },
+  'confirm-snooze': { action: '/api/alerts/snooze', label: 'Snooze for 30 days' },
+  'confirm-weekly': { action: '/api/alerts/frequency?dir=weekly', label: 'Switch to weekly' },
+  'confirm-monthly': { action: '/api/alerts/frequency?dir=monthly', label: 'Switch to monthly' },
+  'confirm-daily': { action: '/api/alerts/frequency?dir=daily', label: 'Switch to daily' },
+  'confirm-step': { action: '/api/alerts/frequency?dir=step', label: 'Get fewer emails' },
+}
+
 function resolveState(raw: string | string[] | undefined): StateKey {
   const v = Array.isArray(raw) ? raw[0] : raw
   return v && Object.hasOwn(STATES, v) ? (v as StateKey) : 'invalid'
@@ -155,6 +202,7 @@ export default async function AlertStatusPage({
   const params = await searchParams
   const key = resolveState(params.state)
   const { icon: Icon, tint, ring, title, body } = STATES[key]
+  const confirm = CONFIRM[key]
   const rawToken = params.token
   const token = Array.isArray(rawToken) ? rawToken[0] : rawToken
   const rawContext = params.context
@@ -344,10 +392,10 @@ export default async function AlertStatusPage({
                   ? `This alert is paused until ${snoozeResumeDate} — we'll pick back up automatically then, no need to come back and resume it yourself.`
                   : confirmedBody ?? body}
           </p>
-          {(key === 'unsubscribe' || key === 'match-unsubscribe') && token && (
+          {confirm && token && (
             <form
               method="post"
-              action={`/api/${key === 'unsubscribe' ? 'alerts' : 'match-emails'}/unsubscribe?token=${encodeURIComponent(token)}`}
+              action={`${confirm.action}${confirm.action.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`}
               className="mt-6"
             >
               <input type="hidden" name={FROM_PAGE_FIELD} value="1" />
@@ -355,17 +403,17 @@ export default async function AlertStatusPage({
                 type="submit"
                 className="min-h-11 w-full rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 sm:w-auto"
               >
-                {key === 'unsubscribe' ? 'Unsubscribe' : 'Stop match emails'}
+                {confirm.label}
               </button>
             </form>
           )}
-          {key === 'unsubscribe' && token && (
+          {confirm && key !== 'match-unsubscribe' && token && (
             <p className="mt-4 text-sm text-slate-500">
               <Link
                 href={`/alerts/manage?token=${parseAlertTokens(token)[0] ?? token}`}
                 className="font-medium text-sky-600 hover:text-sky-700"
               >
-                Change how often you get them instead
+                {key === 'unsubscribe' ? 'Change how often you get them instead' : 'Manage your alerts'}
               </Link>
             </p>
           )}
