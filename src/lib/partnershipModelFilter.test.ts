@@ -98,3 +98,10 @@ test('applyPartnershipAlertFilters: applies share size and budget like the brows
     ['lte', 'buy_in_price', 40000],
   ])
 })
+
+test('parsePartnershipAlertExtras: one airport stays a single code so its radius applies', () => {
+  const extras = parsePartnershipAlertExtras(new URLSearchParams('airports=KRHV&radius=50'))
+  assert.equal(extras.icao, 'KRHV')
+  assert.equal('icaos' in extras, false)
+  assert.equal('icao' in parsePartnershipAlertExtras(new URLSearchParams('airport=KRHV')), false)
+})

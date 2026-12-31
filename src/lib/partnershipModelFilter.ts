@@ -23,6 +23,8 @@ export function applyPartnershipModelFilter(q: any, model: string | undefined): 
 export type PartnershipAlertExtras = {
   /** Comma-joined multi-airport search; wins over a single `airport`. */
   icaos?: string[]
+  /** Set instead of `icaos` when `airports` names one airport, so a radius still applies. */
+  icao?: string
   shareType?: string
   maxBuyIn?: number
   maxMonthly?: number
@@ -33,9 +35,9 @@ export function parsePartnershipAlertExtras(params: URLSearchParams): Partnershi
     const n = parseInt(params.get(key) ?? '', 10)
     return Number.isFinite(n) ? n : undefined
   }
-  const icaos = parsePartnershipModelList(params.get('airports')?.toUpperCase())
+  const icaos = [...new Set(parsePartnershipModelList(params.get('airports')?.toUpperCase()))]
   return {
-    icaos: icaos.length ? [...new Set(icaos)] : undefined,
+    ...(icaos.length === 1 ? { icao: icaos[0] } : icaos.length ? { icaos } : {}),
     shareType: params.get('share_type')?.trim() || undefined,
     maxBuyIn: dollars('max_buyin'),
     maxMonthly: dollars('max_monthly'),
