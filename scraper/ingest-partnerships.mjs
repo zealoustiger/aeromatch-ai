@@ -4,6 +4,9 @@
  *
  * Aggregates aircraft-partnership / shared-ownership classifieds from:
  *   - Barnstormers /category-20719-Partnerships.html  (free, static HTML)
+ *   - Barnstormers planes for sale: share offers filed under the plane's type,
+ *                  read from aircraft_for_sale (no extra requests — see
+ *                  lib/for-sale-shares.mjs)
  *   - Controller   keyword search "shared ownership" + "partnership" (Cloudflare,
  *                  Unlocker-gated)
  *   - Trade-A-Plane "Shares & Partnerships" category   (often near-empty but
@@ -36,6 +39,7 @@ import {
 } from './lib/ingest-core.mjs'
 import { unlockerFetch, hasUnlocker } from './lib/unlocker.mjs'
 import { splitReviewed } from './lib/keep-published.mjs'
+import { partnershipFromForSale } from './lib/for-sale-shares.mjs'
 import {
   CRAIGSLIST_METROS,
   craigslistSearchUrl,
@@ -208,6 +212,41 @@ async function scrapeBarnstormers({ pages }) {
     await sleep(800)
   }
   return all.map((r) => ({ ...r, source: 'barnstormers-partnerships' }))
+}
+
+// ── Barnstormers planes for sale ─────────────────────────────────────────────
+// ingest.mjs already saves the Cessna, Mooney, etc. categories. Ads seen there in
+// the last two days that offer a share of the plane join the review list.
+
+async function sharesFromForSale(alreadyScraped) {
+  log('\n— Barnstormers planes for sale (share offers)')
+  const airports = await loadAirportSet()
+  const isKnownAirport = airports.size ? (icao) => airports.has(icao) : undefined
+  const skip = new Set(alreadyScraped.map((r) => r.source_id))
+  const since = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  const rows = []
+  let read = 0
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supa
+      .from('aircraft_for_sale')
+      .select('source_id, source_url, title, description, make, model, year, asking_price, location, state, images')
+      .eq('source', 'barnstormers')
+      .gte('last_seen_at', since)
+      .order('id', { ascending: true })
+      .range(from, from + 999)
+    if (error) { log('  read error:', error.message); break }
+    read += data.length
+    for (const ad of data) {
+      if (skip.has(ad.source_id)) continue
+      const row = partnershipFromForSale(ad, { isKnownAirport })
+      if (!row) continue
+      skip.add(ad.source_id)
+      rows.push({ ...row, make: row.make || guessMake(row.title) })
+    }
+    if (data.length < 1000) break
+  }
+  log(`  ${read} ads read, ${rows.length} share offer(s) not in the partnership category`)
+  return rows
 }
 
 // ── Controller ──────────────────────────────────────────────────────────────
@@ -461,7 +500,10 @@ async function main() {
   const now = new Date().toISOString()
   log(`Partnership ingest ${DRY ? '(DRY RUN)' : ''}${ONLY ? ` — source=${ONLY}` : ''}`)
   const all = []
-  if (!ONLY || ONLY === 'barnstormers') all.push(...await scrapeBarnstormers({ pages: MAX_PAGES }))
+  if (!ONLY || ONLY === 'barnstormers') {
+    const category = await scrapeBarnstormers({ pages: MAX_PAGES })
+    all.push(...category, ...await sharesFromForSale(category))
+  }
   if (!ONLY || ONLY === 'controller')   all.push(...await scrapeController({ pages: Math.min(MAX_PAGES, 3) }))
   if (!ONLY || ONLY === 'tap')          all.push(...await scrapeTAP({ pages: MAX_PAGES }))
   if (!ONLY || ONLY === 'craigslist')   all.push(...await scrapeCraigslist())
