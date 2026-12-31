@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Mail, Phone, MessageCircle, Send, CheckCircle2 } from 'lucide-react'
+import { Mail, Phone, MessageCircle, Send, CheckCircle2, ExternalLink } from 'lucide-react'
+import { track } from '@/lib/analytics'
 import { createClient } from '@/lib/supabase'
 import { getOrCreateThread, sendMessage } from '@/app/actions'
 import { getMessageDraft, setMessageDraft, clearMessageDraft } from '@/lib/messageDraft'
@@ -13,8 +14,10 @@ import type { User } from '@supabase/supabase-js'
 interface Props {
   listingId: string
   posterId: string | null
+  /** The original ad, for listings imported from another site. */
+  sourceUrl?: string | null
   title: string
-  contactEmail: string
+  contactEmail: string | null
   contactPhone: string | null
   contactMethod: string
   contactName: string | null
@@ -42,6 +45,7 @@ interface Props {
 export default function ContactBar({
   listingId,
   posterId,
+  sourceUrl,
   title,
   contactEmail,
   contactPhone,
@@ -208,7 +212,7 @@ export default function ContactBar({
   }
 
   // Seed personas: messaging only (dead demo email/phone are suppressed).
-  const showEmail = !isSeed && (contactMethod === 'email' || contactMethod === 'both')
+  const showEmail = !isSeed && !!contactEmail && (contactMethod === 'email' || contactMethod === 'both')
   const showPhone = !isSeed && (contactMethod === 'phone' || contactMethod === 'both') && contactPhone
   const showMessage = !!posterId && user?.id !== posterId
   const firstName = contactName?.trim().split(/\s+/)[0]
@@ -278,6 +282,17 @@ export default function ContactBar({
             >
               <Phone className="h-4 w-4" />
               Call
+            </a>
+          )}
+          {sourceUrl && !posterId && (
+            <a
+              href={sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => track('contact_initiated', { listing_id: listingId, method: 'source_ad' })}
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              <ExternalLink className="h-4 w-4" /> Original ad
             </a>
           )}
           {watchSourcePath && (
