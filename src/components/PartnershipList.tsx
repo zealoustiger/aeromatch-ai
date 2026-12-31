@@ -115,9 +115,6 @@ function renderList(
           <span className="ml-1">
             within <strong>{filters.radius} miles</strong> of{' '}
             <strong>{filters.airport.toUpperCase()}</strong>
-            {airportList.length > 1 && (
-              <span className="text-slate-400"> ({airportList.length} airports)</span>
-            )}
           </span>
         ) : airportList.length > 0 ? (
           <span className="ml-1">near <strong>{airportList.join(', ')}</strong></span>

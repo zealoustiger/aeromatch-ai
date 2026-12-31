@@ -9,6 +9,7 @@ import { clubHangerDealVerdict, type ClubHangerDealVerdict, type DealComp } from
 import { PARTS_TITLE_PATTERNS } from '@/lib/partsFilter'
 import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassify'
 import { evaluateAircraftTrust } from '@/lib/aircraftTrust'
+import { rankMemberFirst } from '@/lib/memberFirst'
 import { getSaveCounts } from '@/lib/saveCounts'
 import { getEmptyStateWidenSuggestion, type EmptyStateWidenSuggestion } from '@/lib/alertMatchCounts'
 import AircraftSaleCard from './AircraftSaleCard'
@@ -64,15 +65,15 @@ interface Filters {
 
 const PAGE_SIZE = 60
 
-// Completeness-weighted ranking (mirrors `sortByTrust` in partnershipsQuery.ts,
-// shipped there 2026-06-20): under the default newest-first sort, a stable sort
-// surfaces fuller, more trustworthy listings first, keeping recency as the
-// tie-break. Explicit price/reduced/distance sorts are untouched (see callers).
+// Default order: planes posted by members first, then fuller listings, then newest.
+// The query puts member posts on page 1; this orders the rows within a page.
+// Explicit price/reduced/distance sorts are untouched (see callers).
 function sortByTrust(listings: AircraftForSale[]): AircraftForSale[] {
-  return listings
-    .map((p, i) => ({ p, i, score: evaluateAircraftTrust(p).score }))
-    .sort((a, b) => b.score - a.score || a.i - b.i)
-    .map((x) => x.p)
+  return rankMemberFirst(
+    listings,
+    (p) => p.poster_id != null,
+    (p) => evaluateAircraftTrust(p).score
+  )
 }
 
 // Site-wide buyer-surface price floor: the verified sub-$50k rows are parts/
@@ -562,7 +563,11 @@ export async function fetchAircraftPage(
         query = query.order('price_changed_at', { ascending: false, nullsFirst: false })
         break
       default:
-        query = query.order('created_at', { ascending: false })
+        // Imported rows have no poster_id, so this puts member posts ahead of them
+        // across all pages, not only within one.
+        query = query
+          .order('poster_id', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: false })
         applyTrustSort = true
     }
 

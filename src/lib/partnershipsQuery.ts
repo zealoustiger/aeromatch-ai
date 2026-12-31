@@ -3,6 +3,8 @@ import { getAirportsWithinRadius } from '@/lib/airports'
 import { Partnership } from '@/lib/types'
 import { MOCK_PARTNERSHIPS } from '@/lib/mockData'
 import { evaluateTrust } from '@/lib/partnershipTrust'
+import { rankMemberFirst } from '@/lib/memberFirst'
+import { isSeedProfile } from '@/lib/seedProfiles'
 
 /**
  * Shared partnership-listing query for the partnership LIST surfaces.
@@ -30,16 +32,13 @@ export interface PartnershipFilters {
   share_type?: string
 }
 
-/**
- * Slice 2 of the trust layer: float higher-trust listings up. Additive, stable
- * secondary sort — equal-trust listings keep recency order. (Moved verbatim from
- * PartnershipList.)
- */
+/** Real members' posts first (demo personas don't count), then by trust, then newest. */
 function sortByTrust(listings: Partnership[]): Partnership[] {
-  return listings
-    .map((p, i) => ({ p, i, score: evaluateTrust(p).score }))
-    .sort((a, b) => b.score - a.score || a.i - b.i)
-    .map((x) => x.p)
+  return rankMemberFirst(
+    listings,
+    (p) => p.poster_id != null && !isSeedProfile(p),
+    (p) => evaluateTrust(p).score
+  )
 }
 
 export interface PartnershipQueryResult {

@@ -14,6 +14,8 @@ import {
   buildRepermissionEmail,
   buildAlertZeroMatchWelcomeEmail,
   buildListUnsubscribeHeaders,
+  alertTopic,
+  alertNoun,
   pickBestPriceDropSample,
   buildManageLinkEmail,
   buildAlertEmailChangeConfirmEmail,
@@ -1714,7 +1716,7 @@ const WIDEN_BASE = {
 
 test('buildWidenSuggestionEmail: subject names the alert context and asks to widen', () => {
   const { subject } = buildWidenSuggestionEmail(WIDEN_BASE)
-  assert.equal(subject, "Cessna 152 in Montana hasn't matched anything yet — widen it?")
+  assert.equal(subject, "Your alert for Cessna 152 in Montana hasn't matched anything yet — widen it?")
 })
 
 test('buildWidenSuggestionEmail: falls back to generic "Your alert" subject when context is null/empty', () => {
@@ -1799,8 +1801,8 @@ test('buildRepermissionEmail: subject names the alert context', () => {
 })
 
 test('buildRepermissionEmail: falls back to generic "your alert" subject when context is null/empty', () => {
-  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: null }).subject, 'Still want alerts for your alert?')
-  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: '  ' }).subject, 'Still want alerts for your alert?')
+  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: null }).subject, 'Still want your ClubHanger alerts?')
+  assert.equal(buildRepermissionEmail({ ...REPERMISSION_BASE, context: '  ' }).subject, 'Still want your ClubHanger alerts?')
 })
 
 test('buildRepermissionEmail: manage and unsubscribe links appear in both html and text; unsubscribeUrl stays byte-exact', () => {
@@ -2360,7 +2362,7 @@ const ZERO_MATCH_BASE = {
 
 test('buildAlertZeroMatchWelcomeEmail: subject names the alert context and confirms', () => {
   const { subject } = buildAlertZeroMatchWelcomeEmail(ZERO_MATCH_BASE)
-  assert.equal(subject, "Cessna 152 in Montana is confirmed — we're watching")
+  assert.equal(subject, "Your alert for Cessna 152 in Montana is confirmed — we're watching")
 })
 
 test('buildAlertZeroMatchWelcomeEmail: falls back to generic "Your alert" subject when context is null/empty', () => {
@@ -2646,12 +2648,7 @@ test('every HTML email builder opts into light+dark color-scheme support', () =>
       inquirerEmail: 'buyer@example.com',
       body: 'Interested in your listing.',
     }).html,
-    buildMatchAlertEmail({
-      listingLabel: 'your 2004 Cessna 172S Skyhawk partnership',
-      otherSideLabel: 'pilots seeking a partnership',
-      count: 2,
-      matchesUrl: 'https://clubhanger.com/partnerships/p-1',
-    }).html,
+    buildMatchAlertEmail(MATCH_EMAIL).html,
     buildAdminAlertFunnelEmail(ADMIN_FUNNEL_BASE, 'https://clubhanger.com/admin/alerts').html,
   ]
 
@@ -2774,4 +2771,79 @@ test('withEmailRetry: custom maxAttempts is honored and Retry-After drives the s
   }, { sleep, rand: rand0, maxAttempts: 2 })
   assert.equal(calls, 2)
   assert.deepEqual(delays, [2000])
+})
+
+test('alert naming: stored location-only and singular partnership labels read as nouns', () => {
+  assert.equal(alertTopic('in South Carolina'), 'partnerships in South Carolina')
+  assert.equal(alertTopic('partnership near CO'), 'partnerships near CO')
+  assert.equal(alertTopic('aircraft partnership'), 'aircraft partnerships')
+  assert.equal(alertTopic('Cessna 172'), 'Cessna 172')
+  assert.equal(alertTopic(null), '')
+  assert.equal(alertNoun('Cessna 172'), 'Cessna 172 alert')
+  assert.equal(alertNoun('Cessna 182 in Texas'), 'alert for Cessna 182 in Texas')
+  assert.equal(alertNoun('in South Carolina'), 'alert for partnerships in South Carolina')
+  assert.equal(alertNoun(''), 'alert')
+})
+
+test('digest: a location-only partnership alert never prints a dangling "in ..."', () => {
+  const { subject, html, text } = buildAlertDigestEmail({
+    context: 'in South Carolina',
+    newCount: 2,
+    dropCount: 0,
+    listingsUrl: 'https://clubhanger.com/partnerships?state=SC',
+    manageUrl: 'https://clubhanger.com/alerts/manage',
+    unsubscribeUrl: 'https://clubhanger.com/u',
+  })
+  assert.equal(subject, '2 new listings — partnerships in South Carolina on ClubHanger')
+  assert.match(html, /matching your alert for partnerships in South Carolina on ClubHanger this week/)
+  assert.match(html, />\s*View listings\s*</)
+  assert.match(text, /matching your alert for partnerships in South Carolina/)
+})
+
+test("a member's own post is tagged and leads the subject over a cheaper import", () => {
+  const base = { photoUrl: null, isPlaceholder: false, year: 2022, ttaf: null, location: null, url: 'https://clubhanger.com/x' }
+  const { subject, html } = buildAlertDigestEmail({
+    context: 'Cirrus SR22',
+    newCount: 2,
+    dropCount: 0,
+    listingsUrl: 'https://clubhanger.com/aircraft',
+    manageUrl: 'https://clubhanger.com/m',
+    unsubscribeUrl: 'https://clubhanger.com/u',
+    samples: [
+      { ...base, title: '2010 Cirrus SR22', price: 200000, compLabel: '~40% below avg', compBelowAvg: true },
+      { ...base, title: '2022 Cirrus SR22-G6', price: 667000, memberPost: true },
+    ],
+  })
+  assert.match(subject, /2022 Cirrus SR22-G6 at \$667,000/)
+  assert.equal(html.match(/Posted by a member/g)?.length, 1)
+})
+
+const MATCH_EMAIL: Parameters<typeof buildMatchAlertEmail>[0] = {
+  side: 'pilot',
+  postTitle: 'IFR pilot seeking a <1/3> share',
+  postUrl: 'https://clubhanger.com/partnerships/seeking/s-1',
+  matches: [
+    {
+      title: '2000 Cessna 182S 1/3 Share', photoUrl: null, isPlaceholder: false, year: 2000, ttaf: null,
+      location: 'San Carlos, CA', price: 40000, url: 'https://clubhanger.com/partnerships/p-1',
+      why: ['About 27 miles from KRHV'], check: ['No buy-in price is listed'],
+    },
+  ],
+  total: 1,
+  browseUrl: 'https://clubhanger.com/partnerships',
+  unsubscribeUrl: 'https://clubhanger.com/api/match-emails/unsubscribe?token=t',
+}
+
+test('match email: says why it fits, links the match, and can be stopped', () => {
+  const one = buildMatchAlertEmail(MATCH_EMAIL)
+  assert.equal(one.subject, 'A partnership that may fit: 2000 Cessna 182S 1/3 Share')
+  for (const part of [one.html, one.text]) {
+    assert.match(part, /About 27 miles from KRHV/)
+    assert.match(part, /partnerships\/p-1\?utm_source=alert_email/)
+    assert.match(part, /match-emails\/unsubscribe\?token=t/)
+  }
+  assert.match(one.html, /&lt;1\/3&gt;/)
+  const many = buildMatchAlertEmail({ ...MATCH_EMAIL, side: 'owner', total: 7 })
+  assert.equal(many.subject, '7 pilots who may fit your partnership')
+  assert.match(many.text, /Plus 6 more/)
 })

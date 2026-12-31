@@ -74,6 +74,13 @@ const STATES = {
     title: "You're snoozed for 30 days",
     body: "This alert is paused for 30 days — we'll pick back up automatically, no need to come back and resume it yourself.",
   },
+  'match-off': {
+    icon: BellOff,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Match emails are off',
+    body: "We won't email you about matches for your posts anymore. Your posts stay up, and you can turn these emails back on from My Listings.",
+  },
   invalid: {
     icon: AlertCircle,
     tint: 'text-amber-600',

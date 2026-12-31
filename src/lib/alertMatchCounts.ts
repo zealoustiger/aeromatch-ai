@@ -1,3 +1,4 @@
+import { partnershipEmailTitle } from './partnershipEmailTitle'
 import { createAdminClient } from './supabase-admin'
 import { getStateBySlug, getMakeBySlug, getMakeModel, STATE_NAMES, SITE_URL } from './seo'
 import { matchesModelFilter } from './seekerModelFilter'
@@ -7,6 +8,7 @@ import { applyPartnershipModelFilter } from './partnershipModelFilter'
 import { getAirportsWithinRadius } from './airports'
 import { pickRealPhoto, getPlaceholderPhoto } from './aircraftPhotos'
 import { formatShareType, formatPriceK } from './utils'
+import { MEMBER_POOL, isMemberPost, memberCardsFirst, memberPostsFirst } from './memberPosts'
 import {
   parseEditableAlertTarget,
   computeWidenCandidate,
@@ -667,6 +669,8 @@ type AircraftPreviewRow = {
   images: string[] | null
   location: string | null
   ttaf: number | null
+  poster_id: string | null
+  first_seen_at: string | null
 }
 
 async function previewAircraft(
@@ -676,7 +680,7 @@ async function previewAircraft(
 ): Promise<AlertDigestPreview> {
   let q = supabase
     .from('aircraft_for_sale')
-    .select('id, make, model, year, asking_price, images, location, ttaf', { count: 'exact' })
+    .select('id, make, model, year, asking_price, images, location, ttaf, poster_id, first_seen_at', { count: 'exact' })
     .eq('status', 'active')
     .gte('asking_price', PARTS_PRICE_FLOOR)
 
@@ -710,9 +714,13 @@ async function previewAircraft(
     q = q.in('id', ids)
   }
 
-  const { data, count, error } = await q.order('first_seen_at', { ascending: false }).limit(limit)
+  // Members' posts sort ahead of nulls in the query, then by date below.
+  const { data, count, error } = await q
+    .order('poster_id', { ascending: true, nullsFirst: false })
+    .order('first_seen_at', { ascending: false })
+    .limit(Math.max(limit, MEMBER_POOL))
   if (error) throw new Error(error.message)
-  const samples = ((data ?? []) as AircraftPreviewRow[]).map((row) => {
+  const samples = memberPostsFirst((data ?? []) as AircraftPreviewRow[], (r) => r.first_seen_at).slice(0, limit).map((row) => {
     const realPhoto = pickRealPhoto(row.images)
     return {
       title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Aircraft',
@@ -723,6 +731,7 @@ async function previewAircraft(
       location: row.location,
       price: row.asking_price,
       url: `${SITE_URL}/aircraft/listing/${row.id}`,
+      memberPost: isMemberPost(row),
     }
   })
   return { count: count ?? 0, noun: 'listing', samples }
@@ -730,6 +739,7 @@ async function previewAircraft(
 
 type PartnershipPreviewRow = {
   id: string
+  title: string | null
   make: string | null
   model: string | null
   year: number | null
@@ -739,6 +749,10 @@ type PartnershipPreviewRow = {
   home_airport: string | null
   city: string | null
   state: string | null
+  created_at: string | null
+  poster_id: string | null
+  source_url: string | null
+  contact_email: string | null
 }
 
 async function previewPartnerships(
@@ -748,7 +762,7 @@ async function previewPartnerships(
 ): Promise<AlertDigestPreview> {
   let q = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, share_type, images, home_airport, city, state', {
+    .select('id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state, created_at, poster_id, source_url, contact_email', {
       count: 'exact',
     })
     .eq('status', 'active')
@@ -759,20 +773,22 @@ async function previewPartnerships(
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)
 
-  const { data, count, error } = await q.order('created_at', { ascending: false }).limit(limit)
+  const { data, count, error } = await q.order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
-  const samples = ((data ?? []) as PartnershipPreviewRow[]).map((row) => {
+  const samples = memberPostsFirst((data ?? []) as PartnershipPreviewRow[], (r) => r.created_at).slice(0, limit).map((row) => {
     const realPhoto = pickRealPhoto(row.images)
     return {
-      title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Partnership',
+      title: partnershipEmailTitle(row),
       photoUrl: realPhoto ?? getPlaceholderPhoto(row.make ?? ''),
       isPlaceholder: !realPhoto,
       year: row.year,
       ttaf: null,
-      shareType: row.share_type ? formatShareType(row.share_type) : null,
+      // "Other" tells a reader nothing, so the card leaves it out.
+      shareType: row.share_type && row.share_type !== 'other' ? formatShareType(row.share_type) : null,
       location: row.city && row.state ? `${row.city}, ${row.state}` : row.home_airport,
       price: row.buy_in_price,
       url: `${SITE_URL}/partnerships/${row.id}`,
+      memberPost: isMemberPost(row),
     }
   })
   return { count: count ?? 0, noun: 'listing', samples }
@@ -786,9 +802,12 @@ type SeekerPreviewRow = {
   home_airport: string | null
   city: string | null
   state: string | null
+  created_at: string | null
+  poster_id: string | null
+  contact_email: string | null
 }
 
-const SEEKER_PREVIEW_COLS = 'id, title, preferred_makes, preferred_models, home_airport, city, state, created_at'
+const SEEKER_PREVIEW_COLS = 'id, title, preferred_makes, preferred_models, home_airport, city, state, created_at, poster_id, contact_email'
 
 async function previewSeekers(
   supabase: ReturnType<typeof createAdminClient>,
@@ -828,7 +847,7 @@ async function previewSeekers(
     const wanted = target.model.split(',').map((m) => m.trim()).filter(Boolean)
     rows = rows.filter((r) => matchesModelFilter(r.preferred_models, wanted))
   }
-  const samples = rows.slice(0, limit).map((row) => {
+  const samples = memberPostsFirst(rows, (r) => r.created_at).slice(0, limit).map((row) => {
     const lookingFor =
       [row.preferred_makes?.length ? row.preferred_makes.join(', ') : null, row.preferred_models || null]
         .filter(Boolean)
@@ -843,6 +862,7 @@ async function previewSeekers(
       location: row.city && row.state ? `${row.city}, ${row.state}` : row.home_airport,
       price: null,
       url: `${SITE_URL}/partnerships/seeking/${row.id}`,
+      memberPost: isMemberPost(row),
     }
   })
   return { count: rows.length, noun: 'pilot', samples }
@@ -873,7 +893,7 @@ export async function getAlertDigestPreview(sourcePath: string | null, limit = 3
       return {
         count: aircraft.count + partnerships.count,
         noun: 'listing',
-        samples: [...aircraft.samples, ...partnerships.samples].slice(0, limit),
+        samples: memberCardsFirst([...aircraft.samples, ...partnerships.samples]).slice(0, limit),
       }
     }
     return await previewPartnerships(admin, target, limit)

@@ -12,6 +12,7 @@ import {
   normalizeDigestDay,
   normalizeFrequency,
   shouldOfferDailyUpgrade,
+  digestWindowStart,
 } from './alertFrequency.ts'
 
 const DAY_MS = 86_400_000
@@ -52,11 +53,11 @@ test('isDigestDue: instant is always due once a watermark exists (0-day interval
   assert.equal(isDigestDue(fiveMinAgo, 'instant', nowIso), true)
 })
 
-test('describeLastDigest / describeNextDigest: instant gets honest ~15-min copy, not a day-scan', () => {
-  assert.equal(describeLastDigest(null, 'instant'), 'Nothing sent yet — checked about every 15 min')
-  assert.equal(describeLastDigest(daysAgo(2), 'instant'), 'Last email Jul 9 · checked about every 15 min')
-  assert.equal(describeNextDigest(daysAgo(2), 'instant', nowIso), 'Next check: ~within 15 min')
-  assert.equal(describeNextDigest(null, 'instant', nowIso), 'Next check: ~within 15 min')
+test('describeLastDigest / describeNextDigest: instant gets honest once-a-day copy, not a day-scan', () => {
+  assert.equal(describeLastDigest(null, 'instant'), 'Nothing sent yet — checked once a day')
+  assert.equal(describeLastDigest(daysAgo(2), 'instant'), 'Last email Jul 9 · checked once a day')
+  assert.equal(describeNextDigest(daysAgo(2), 'instant', nowIso), 'Next check: within a day')
+  assert.equal(describeNextDigest(null, 'instant', nowIso), 'Next check: within a day')
 })
 
 test('never sent before (null last_digest_at) → always due, regardless of frequency', () => {
@@ -211,4 +212,12 @@ test('describeNextDigest: monthly, sent 20 days ago → more than 6 days out, us
 
 test('describeNextDigest: malformed nowIso falls back to a plain cadence line', () => {
   assert.equal(describeNextDigest(daysAgo(2), 'weekly', 'not-a-date'), 'Next digest: ~weekly')
+})
+
+test('digestWindowStart: normal gaps are untouched, a months-old pause is capped', () => {
+  const now = '2026-12-29T13:00:00.000Z'
+  assert.equal(digestWindowStart('2026-12-22T13:00:00.000Z', 'weekly', now), '2026-12-22T13:00:00.000Z')
+  assert.equal(digestWindowStart('2026-08-20T08:00:00.000Z', 'weekly', now), '2026-12-15T13:00:00.000Z')
+  assert.equal(digestWindowStart('2026-08-20T08:00:00.000Z', 'daily', now), '2026-12-21T13:00:00.000Z')
+  assert.equal(digestWindowStart(null, 'monthly', now), '2026-11-24T13:00:00.000Z')
 })

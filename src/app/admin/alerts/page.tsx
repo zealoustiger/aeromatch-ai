@@ -133,10 +133,10 @@ export default async function AlertScoreboardPage() {
       )}
 
       <Link
-        href="/admin/alerts/emails"
+        href="/admin/emails"
         className="flex w-fit items-center gap-1.5 text-sm font-medium text-sky-700 hover:underline"
       >
-        <Mail className="h-4 w-4" /> Email template gallery →
+        <Mail className="h-4 w-4" /> All emails →
       </Link>
 
       <AdminAlertSubscriberLookup />
