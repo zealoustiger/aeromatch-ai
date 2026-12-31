@@ -96,7 +96,7 @@ interface ResendEngagementEvent {
   type?: string
   data?: {
     email_id?: unknown
-    tags?: Array<{ name?: unknown; value?: unknown }>
+    tags?: Array<{ name?: unknown; value?: unknown }> | Record<string, unknown>
     click?: { link?: unknown }
     to?: unknown
   }
@@ -110,9 +110,13 @@ export function extractEngagementEvent(body: unknown): EngagementEvent | null {
   const event = body as ResendEngagementEvent
   if (event.type !== 'email.opened' && event.type !== 'email.clicked') return null
 
-  const tags = Array.isArray(event.data?.tags) ? event.data.tags : []
-  const typeTag = tags.find((t) => t?.name === 'type')
-  const emailType = typeof typeTag?.value === 'string' ? typeTag.value : null
+  // Resend sends tags back as a flat object ({ type: 'price-drop' }), not the
+  // name/value list they were sent as. Read either.
+  const tags = event.data?.tags
+  const tagValue = Array.isArray(tags)
+    ? tags.find((t) => t?.name === 'type')?.value
+    : (tags as Record<string, unknown> | undefined)?.type
+  const emailType = typeof tagValue === 'string' ? tagValue : null
 
   const resendEmailId = typeof event.data?.email_id === 'string' ? event.data.email_id : null
   const link =

@@ -12,6 +12,7 @@ import { formatResumeDate } from '@/lib/alertSnooze'
 import { getAlertMatchCount, getNarrowSuggestions } from '@/lib/alertMatchCounts'
 import { isListingWatchPath } from '@/lib/alertWatchStatus'
 import { parseAlertTokens } from '@/lib/alertTokenList'
+import { FROM_PAGE_FIELD } from '@/lib/unsubscribeRequest'
 import NarrowAlertNudge from '@/components/NarrowAlertNudge'
 
 // Landing page for the double-opt-in confirm / unsubscribe routes. Utility page,
@@ -31,6 +32,20 @@ const STATES = {
     ring: 'bg-emerald-50',
     title: "You're all set",
     body: "Your email is confirmed. We'll send you an alert whenever a new aircraft that matches lands on ClubHanger — and nothing else.",
+  },
+  unsubscribe: {
+    icon: BellOff,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Unsubscribe from these emails?',
+    body: "Nothing has changed yet. Tap the button to stop getting these alert emails.",
+  },
+  'match-unsubscribe': {
+    icon: BellOff,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Stop match emails?',
+    body: "Tap the button and we'll stop emailing you about matches for your posts. Your posts stay up.",
   },
   unsubscribed: {
     icon: BellOff,
@@ -129,20 +144,7 @@ type StateKey = keyof typeof STATES
 
 function resolveState(raw: string | string[] | undefined): StateKey {
   const v = Array.isArray(raw) ? raw[0] : raw
-  return v === 'confirmed' ||
-    v === 'unsubscribed' ||
-    v === 'weekly' ||
-    v === 'daily' ||
-    v === 'monthly' ||
-    v === 'fewer' ||
-    v === 'snoozed' ||
-    v === 'cross_sell_added' ||
-    v === 'email_changed' ||
-    v === 'digest_feedback_up' ||
-    v === 'digest_feedback_down' ||
-    v === 'digest_listing_feedback'
-    ? v
-    : 'invalid'
+  return v && Object.hasOwn(STATES, v) ? (v as StateKey) : 'invalid'
 }
 
 export default async function AlertStatusPage({
@@ -342,6 +344,31 @@ export default async function AlertStatusPage({
                   ? `This alert is paused until ${snoozeResumeDate} — we'll pick back up automatically then, no need to come back and resume it yourself.`
                   : confirmedBody ?? body}
           </p>
+          {(key === 'unsubscribe' || key === 'match-unsubscribe') && token && (
+            <form
+              method="post"
+              action={`/api/${key === 'unsubscribe' ? 'alerts' : 'match-emails'}/unsubscribe?token=${encodeURIComponent(token)}`}
+              className="mt-6"
+            >
+              <input type="hidden" name={FROM_PAGE_FIELD} value="1" />
+              <button
+                type="submit"
+                className="min-h-11 w-full rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 sm:w-auto"
+              >
+                {key === 'unsubscribe' ? 'Unsubscribe' : 'Stop match emails'}
+              </button>
+            </form>
+          )}
+          {key === 'unsubscribe' && token && (
+            <p className="mt-4 text-sm text-slate-500">
+              <Link
+                href={`/alerts/manage?token=${parseAlertTokens(token)[0] ?? token}`}
+                className="font-medium text-sky-600 hover:text-sky-700"
+              >
+                Change how often you get them instead
+              </Link>
+            </p>
+          )}
           {key === 'confirmed' && confirmedSourcePath && confirmedMatchCount && confirmedMatchCount.count > 0 && (
             <p className="mt-2">
               <Link href={confirmedSourcePath} className="font-medium text-sky-600 hover:text-sky-700">

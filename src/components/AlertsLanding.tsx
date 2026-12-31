@@ -167,7 +167,7 @@ export default function AlertsLanding({ popularChips = [], samplesByPath = {} }:
       </div>
 
       <p className="mt-6 text-center text-xs text-slate-400">
-        One-click unsubscribe in every email. We never share your address.
+        An unsubscribe link in every email. We never share your address.
       </p>
       <p className="mt-2 text-center text-xs text-slate-400">
         Already set up alerts?{' '}

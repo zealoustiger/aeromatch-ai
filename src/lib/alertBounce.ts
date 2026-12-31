@@ -41,7 +41,7 @@ export async function pauseAlertsForBouncedEmail(email: string): Promise<{ count
     .from('alerts')
     .update(payload)
     .eq('email', email.toLowerCase())
-    .in('status', ['pending', 'confirmed', 'paused'])
+    .in('status', ['pending', 'confirmed', 'active', 'paused'])
     .select('id')
   for (
     let i = 0;
@@ -54,7 +54,7 @@ export async function pauseAlertsForBouncedEmail(email: string): Promise<{ count
       .from('alerts')
       .update(payload)
       .eq('email', email.toLowerCase())
-      .in('status', ['pending', 'confirmed', 'paused'])
+      .in('status', ['pending', 'confirmed', 'active', 'paused'])
       .select('id'))
   }
   if (error) return { count: 0 }
@@ -86,7 +86,7 @@ export async function unsubscribeAlertsForComplainedEmail(email: string): Promis
     .from('alerts')
     .update(payload)
     .eq('email', email.toLowerCase())
-    .in('status', ['pending', 'confirmed', 'paused', 'bounced'])
+    .in('status', ['pending', 'confirmed', 'active', 'paused', 'bounced'])
     .select('id')
   for (
     let i = 0;
@@ -99,9 +99,18 @@ export async function unsubscribeAlertsForComplainedEmail(email: string): Promis
       .from('alerts')
       .update(payload)
       .eq('email', email.toLowerCase())
-      .in('status', ['pending', 'confirmed', 'paused', 'bounced'])
+      .in('status', ['pending', 'confirmed', 'active', 'paused', 'bounced'])
       .select('id'))
   }
   if (error) return { count: 0 }
   return { count: data?.length ?? 0 }
+}
+
+/** Daily match emails keep their own opt-out per address, so a dead address or a
+ *  spam complaint has to be recorded there too. Works for an address not yet listed. */
+export async function stopMatchEmailsFor(email: string): Promise<void> {
+  const { error } = await createAdminClient()
+    .from('match_email_prefs')
+    .upsert({ email: email.trim().toLowerCase(), opted_out_at: new Date().toISOString() }, { onConflict: 'email' })
+  if (error) console.error('[alertBounce] could not stop match emails:', error.message)
 }
