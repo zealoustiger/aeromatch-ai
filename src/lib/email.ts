@@ -103,6 +103,14 @@ const ALLOWLIST_EXEMPT_TYPES = new Set([
   ...(process.env.EMAIL_OPEN_TYPES ?? '').split(',').map((t) => t.trim()).filter(Boolean),
 ])
 
+// Held for everyone, whatever the settings above say. Brian asked on Dec 30 2026 to
+// pause "widen your search" while there are too few partnerships to widen to.
+// TO TURN IT BACK ON: set EMAIL_HELD_TYPES to an empty string. It is a one-time
+// email and held sends stay eligible, so nobody misses it.
+const HELD_TYPES = new Set(
+  (process.env.EMAIL_HELD_TYPES ?? 'widen-suggestion').split(',').map((t) => t.trim()).filter(Boolean)
+)
+
 /**
  * True when a send outcome is final — it either went out, or was deliberately
  * not sent (no provider configured, or held by the alert pause above). Callers
@@ -140,6 +148,7 @@ export function messageBcc(
 
 /** Whether this send is permitted under the temporary alert pause. */
 export function isEmailAllowed(to: string, emailType?: string): boolean {
+  if (emailType && HELD_TYPES.has(emailType)) return false
   if (EMAIL_ALLOWLIST.length === 0) return true // gate lifted
   if (emailType && ALLOWLIST_EXEMPT_TYPES.has(emailType)) return true
   // An admin's own test copy, which only ever goes to that admin.
