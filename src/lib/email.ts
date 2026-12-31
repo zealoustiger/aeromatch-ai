@@ -141,6 +141,8 @@ export function messageBcc(
 export function isEmailAllowed(to: string, emailType?: string): boolean {
   if (EMAIL_ALLOWLIST.length === 0) return true // gate lifted
   if (emailType && ALLOWLIST_EXEMPT_TYPES.has(emailType)) return true
+  // An admin's own test copy, which only ever goes to that admin.
+  if (emailType?.startsWith('admin-preview-') || emailType === 'admin-alert-digest-replay') return true
   return EMAIL_ALLOWLIST.includes(to.trim().toLowerCase())
 }
 

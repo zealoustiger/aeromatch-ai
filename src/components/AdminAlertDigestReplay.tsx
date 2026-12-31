@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { RefreshCw, Send } from 'lucide-react'
-import { adminReplayAlertDigest } from '@/app/admin/alerts/emails/actions'
+import { adminReplayAlertDigest } from '@/app/admin/emails/actions'
 import type { ReplayableAlert } from '@/lib/alertDigestReplay'
 
 type Replay = Awaited<ReturnType<typeof adminReplayAlertDigest>>
