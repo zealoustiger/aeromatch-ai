@@ -84,6 +84,9 @@ export interface AircraftForSale {
 
   location: string | null
   state: string | null
+  /** Looked up from `location`; missing when the ad's town couldn't be placed. */
+  lat?: number | null
+  lng?: number | null
   // 'admin' = ingested but admin-only (e.g. Controller Bay-Area); hidden from the
   // public marketplace, which gates on status='active'.
   status: ListingStatus | 'sold' | 'admin'

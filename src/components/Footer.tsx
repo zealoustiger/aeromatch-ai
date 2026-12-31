@@ -20,6 +20,7 @@ const toolLinks = [
   { href: '/tools', label: 'All tools' },
   { href: '/tools/cost-calculator', label: 'Cost calculator' },
   { href: '/tools/earnings-calculator', label: 'Earnings calculator' },
+  { href: '/tools/sell-or-share', label: 'Sell or share calculator' },
 ]
 
 const guideLinks = [
