@@ -4,7 +4,7 @@ import { getStateBySlug, getMakeBySlug, getMakeModel, STATE_NAMES, SITE_URL } fr
 import { matchesModelFilter } from './seekerModelFilter'
 import { parseGradeFilter, gradeQueryPlan, type Grade } from './listingQuality'
 import { parseAvionicsFilter, fetchAvionicsMatchIds, avionicsMatch } from './avionicsClassify'
-import { applyPartnershipModelFilter } from './partnershipModelFilter'
+import { applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from './partnershipModelFilter'
 import { getAirportsWithinRadius } from './airports'
 import { pickRealPhoto, getPlaceholderPhoto } from './aircraftPhotos'
 import { formatShareType, formatPriceK } from './utils'
@@ -81,7 +81,7 @@ type AlertTarget =
        *  column filter. */
       avionics?: string[]
     }
-  | {
+  | (PartnershipAlertExtras & {
       type: 'partnership'
       make?: string
       /** Comma-joined multi-select, same exact-match OR semantics
@@ -91,7 +91,7 @@ type AlertTarget =
       state?: string
       icao?: string
       radius?: number
-    }
+    })
   | {
       type: 'seeker'
       make?: string
@@ -163,6 +163,7 @@ function parseSourcePath(raw: string | null): AlertTarget | null {
       state: g('state')?.toUpperCase(),
       icao: g('airport')?.toUpperCase(),
       radius: numOrUndef(g('radius')),
+      ...parsePartnershipAlertExtras(params),
     }
   }
 
@@ -323,6 +324,7 @@ async function countActiveAircraft(
 async function resolveIcaoList(
   target: Extract<AlertTarget, { type: 'partnership' }>
 ): Promise<string[] | undefined> {
+  if (target.icaos) return target.icaos
   if (!target.icao) return undefined
   if (target.radius && target.radius > 0) return getAirportsWithinRadius(target.icao, target.radius)
   return [target.icao]
@@ -355,7 +357,7 @@ async function countActivePartnerships(
 
   if (since) q = q.gte('created_at', since)
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)
@@ -768,7 +770,7 @@ async function previewPartnerships(
     .eq('status', 'active')
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)

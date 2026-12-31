@@ -18,3 +18,36 @@ export function applyPartnershipModelFilter(q: any, model: string | undefined): 
   if (models.length > 1) return q.in('model', models)
   return q
 }
+
+/** The rest of `/partnerships`' own filters that an alert's `source_path` can carry. */
+export type PartnershipAlertExtras = {
+  /** Comma-joined multi-airport search; wins over a single `airport`. */
+  icaos?: string[]
+  shareType?: string
+  maxBuyIn?: number
+  maxMonthly?: number
+}
+
+export function parsePartnershipAlertExtras(params: URLSearchParams): PartnershipAlertExtras {
+  const dollars = (key: string) => {
+    const n = parseInt(params.get(key) ?? '', 10)
+    return Number.isFinite(n) ? n : undefined
+  }
+  const icaos = parsePartnershipModelList(params.get('airports')?.toUpperCase())
+  return {
+    icaos: icaos.length ? [...new Set(icaos)] : undefined,
+    shareType: params.get('share_type')?.trim() || undefined,
+    maxBuyIn: dollars('max_buyin'),
+    maxMonthly: dollars('max_monthly'),
+  }
+}
+
+/** Model, share size and budget, exactly as `partnershipsQuery.ts` applies them,
+ *  so an alert only emails what its own search shows. Airports are resolved by the caller. */
+export function applyPartnershipAlertFilters(q: any, target: PartnershipAlertExtras & { model?: string }): any {
+  q = applyPartnershipModelFilter(q, target.model)
+  if (target.shareType) q = q.eq('share_type', target.shareType)
+  if (target.maxMonthly !== undefined) q = q.lte('monthly_fixed', target.maxMonthly)
+  if (target.maxBuyIn !== undefined) q = q.lte('buy_in_price', target.maxBuyIn)
+  return q
+}
