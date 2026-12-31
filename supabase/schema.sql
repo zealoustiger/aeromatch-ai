@@ -1370,3 +1370,53 @@ create table if not exists match_email_prefs (
 );
 alter table match_email_pairs enable row level security;
 alter table match_email_prefs enable row level security;
+
+-- ── Listing view counts  (migration: listing_views — NOT YET APPLIED)
+-- One row per listing per Pacific day. Written only by /api/visitor-webhook
+-- (service role) after bots are filtered out; read only by admin pages. No
+-- policies on purpose: members and visitors can't read or write any of it.
+create table if not exists listing_views (
+  listing_type text not null check (listing_type in ('partnership', 'seeker', 'aircraft')),
+  listing_id   uuid not null,
+  day          date not null,
+  views        integer not null default 0 check (views >= 0),
+  primary key (listing_type, listing_id, day)
+);
+alter table listing_views enable row level security;
+revoke all on listing_views from anon, authenticated;
+grant select, insert, update on listing_views to service_role;
+
+-- Adds one view. Ignores unknown listings and a poster viewing their own.
+create or replace function public.record_listing_view(p_type text, p_id uuid, p_viewer uuid default null)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_poster uuid;
+begin
+  if p_type = 'partnership' then
+    select poster_id into v_poster from public.partnerships where id = p_id;
+  elsif p_type = 'seeker' then
+    select poster_id into v_poster from public.partnership_seekers where id = p_id;
+  elsif p_type = 'aircraft' then
+    select poster_id into v_poster from public.aircraft_for_sale where id = p_id;
+  else
+    return;
+  end if;
+  if not found or v_poster = p_viewer then return; end if;
+  insert into public.listing_views as lv (listing_type, listing_id, day, views)
+  values (p_type, p_id, (now() at time zone 'America/Los_Angeles')::date, 1)
+  on conflict (listing_type, listing_id, day) do update set views = lv.views + 1;
+end $$;
+revoke all on function public.record_listing_view(text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_listing_view(text, uuid, uuid) to service_role;
+
+create or replace view listing_view_totals with (security_invoker = true) as
+select
+  listing_type,
+  listing_id,
+  sum(views)::int as total,
+  coalesce(sum(views) filter (where day > (now() at time zone 'America/Los_Angeles')::date - 7), 0)::int as last7,
+  coalesce(sum(views) filter (where day > (now() at time zone 'America/Los_Angeles')::date - 30), 0)::int as last30
+from listing_views
+group by listing_type, listing_id;
+revoke all on listing_view_totals from anon, authenticated;
+grant select on listing_view_totals to service_role;

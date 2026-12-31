@@ -1,7 +1,7 @@
 import { test as it, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { dueForReminder, isOperatorEmail, pickReplyTo, unansweredRun, REMINDER_AFTER_MS, REMINDER_MAX_AGE_MS } from './messageNotifyRules.ts'
-import { buildNewMessageEmail, isEmailAllowed } from './email.ts'
+import { dueForReminder, isOperatorEmail, missedRun, pickReplyTo, unansweredRun, REMINDER_AFTER_MS, REMINDER_MAX_AGE_MS } from './messageNotifyRules.ts'
+import { buildMissedMessageEmail, buildNewMessageEmail, buildSeedInquiryEmail, isEmailAllowed, messageBcc, sendEmail } from './email.ts'
 
 const expect = (actual: unknown) => ({
   toEqual: (v: unknown) => assert.deepEqual(actual, v),
@@ -136,5 +136,91 @@ describe('isOperatorEmail', () => {
     expect(isOperatorEmail('admin@example.com', 'x@example.com, Admin@example.com')).toBe(true)
     expect(isOperatorEmail('owner@example.com', 'admin@example.com')).toBe(false)
     expect(isOperatorEmail('', '')).toBe(false)
+  })
+})
+
+describe('missedRun', () => {
+  const t = { owner_id: 'o', inquirer_id: 'p', last_notified_at: null, reminded_at: null }
+  const now = Date.parse(at(0)) + 40 * 86_400_000
+  const msgs = [
+    { sender_id: 'p', body: 'second', created_at: at(5) },
+    { sender_id: 'p', body: 'first', created_at: at(1) },
+  ]
+  it('returns every message the owner never heard about, dated by the first', () => {
+    expect(missedRun(msgs, t, now)).toEqual({ firstSentAt: at(1), bodies: ['first', 'second'] })
+  })
+  it('is null once the owner was emailed, reminded, or replied', () => {
+    expect(missedRun(msgs, { ...t, last_notified_at: at(6) }, now)).toBeNull()
+    expect(missedRun(msgs, { ...t, reminded_at: at(6) }, now)).toBeNull()
+    expect(missedRun([...msgs, { sender_id: 'o', body: 'yes', created_at: at(3) }], t, now)).toBeNull()
+  })
+  it('is null for an empty conversation or a message sent minutes ago', () => {
+    expect(missedRun([], t, now)).toBeNull()
+    expect(missedRun(msgs, t, Date.parse(at(10)))).toBeNull()
+  })
+})
+
+describe('buildMissedMessageEmail', () => {
+  const base = { threadUrl: 'https://clubhanger.com/messages/t1', listingsUrl: 'https://clubhanger.com/listings', listingTitle: 'Bonanza <share>', sentOn: 'November 22', messages: ['Is it <b>available</b>?'] }
+  it('explains the bug, quotes the message, and signs as the team', () => {
+    const e = buildMissedMessageEmail({ ...base, ownerName: 'Sam Lee', senderEmail: 'pilot@example.com' })
+    expect(e.text).toContain('Hi Sam,')
+    expect(e.text).toContain('A bug on our site kept the email notification from reaching you.')
+    expect(e.text).toContain('directly at pilot@example.com')
+    expect(e.text).toContain('The ClubHanger team')
+    expect(e.html).toContain('Is it &lt;b&gt;available&lt;/b&gt;?')
+    expect(e.html).not.toContain('Bonanza <share>')
+  })
+  it('never invites an email reply that would reach nobody', () => {
+    expect(buildMissedMessageEmail(base).text).not.toContain('reply to this email')
+  })
+})
+
+describe('messageBcc', () => {
+  it('copies the operator on messaging email only', () => {
+    for (const type of ['new-message', 'seed-inquiry', 'message-reminder']) {
+      expect(messageBcc('owner@example.com', type, 'op@example.com')).toEqual(['op@example.com'])
+    }
+    for (const type of ['alert-digest', 'match-alert', 'alert-confirm', undefined]) {
+      expect(messageBcc('owner@example.com', type, 'op@example.com')).toEqual([])
+    }
+  })
+  it('never copies the recipient, and an empty setting turns it off', () => {
+    expect(messageBcc('Op@example.com', 'new-message', 'op@example.com')).toEqual([])
+    expect(messageBcc('owner@example.com', 'new-message', '')).toEqual([])
+  })
+  it('reaches the mail provider as a bcc, never in the visible recipients', async () => {
+    const realFetch = globalThis.fetch
+    const bodies: Record<string, unknown>[] = []
+    process.env.RESEND_API_KEY = 'test'
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ id: 'x' }), { status: 200 })
+    }) as typeof fetch
+    try {
+      await sendEmail({ to: 'owner@example.com', subject: 's', html: 'h', emailType: 'new-message' })
+      await sendEmail({ to: 'owner@example.com', subject: 's', html: 'h', emailType: 'alert-confirm' })
+    } finally {
+      globalThis.fetch = realFetch
+      delete process.env.RESEND_API_KEY
+    }
+    expect(bodies[0].to).toBe('owner@example.com')
+    expect((bodies[0].bcc as string[]).length).toBe(1)
+    expect(bodies[1].bcc).toBe(undefined)
+  })
+})
+
+describe('quoted messages in dark mode', () => {
+  it('recolours the text along with the box', () => {
+    const quote = 'Is the share available?'
+    const emails = [
+      buildNewMessageEmail({ threadUrl: 'u', messages: [quote] }),
+      buildNewMessageEmail({ threadUrl: 'u', messages: [quote], reminder: true }),
+      buildMissedMessageEmail({ threadUrl: 'u', listingsUrl: 'l', listingTitle: 't', sentOn: 'November 22', messages: [quote] }),
+      buildSeedInquiryEmail({ personaName: 'p', listingTitle: 't', listingUrl: 'u', threadUrl: 'u', inquirerEmail: null, body: quote }),
+    ]
+    for (const e of emails) {
+      assert.match(e.html, new RegExp(`class="ch-card ch-heading"[^>]*>${quote.replace('?', '\\?')}`))
+    }
   })
 })

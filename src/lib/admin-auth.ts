@@ -21,3 +21,11 @@ export async function assertAdmin(): Promise<string> {
   if (!email) throw new Error('Not authorized')
   return email
 }
+
+/**
+ * Stricter check for admin-only details on public pages: the email must be on
+ * the ADMIN_EMAILS list. Unlike getAdminEmail, an empty list means nobody.
+ */
+export function isListedAdmin(email: string | null | undefined): boolean {
+  return !!email && ADMIN_EMAILS.includes(email.toLowerCase())
+}

@@ -77,7 +77,8 @@ export type SendEmailResult =
 //
 // TO RESUME: set EMAIL_ALLOWLIST to an empty string (or delete the default
 // below). An empty list means "no gate" — everybody gets mail again.
-const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? 'zealoustiger@gmail.com')
+const OPERATOR_EMAIL = 'zealoustiger@gmail.com'
+const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? OPERATOR_EMAIL)
   .split(',')
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean)
@@ -113,6 +114,27 @@ const ALLOWLIST_EXEMPT_TYPES = new Set([
  */
 export function isTerminalSendOutcome(r: SendEmailResult): boolean {
   return r.sent || r.reason === 'no-key' || r.reason === 'suppressed'
+}
+
+// ── TEMPORARY COPY OF MESSAGING EMAIL ────────────────────────────────────────
+// Brian asked (Dec 30 2026) for a blind copy of every member-to-member messaging
+// email "for now". Alert and match emails are not copied.
+// TO STOP: set MESSAGE_BCC to an empty string. Set it to another address (or a
+// comma-separated list) to copy someone else.
+const MESSAGE_BCC_TYPES = new Set(['new-message', 'seed-inquiry', 'message-reminder'])
+
+/** Who is blind-copied on this send. Never the person it is already going to. */
+export function messageBcc(
+  to: string,
+  emailType?: string,
+  setting: string = process.env.MESSAGE_BCC ?? OPERATOR_EMAIL
+): string[] {
+  if (!emailType || !MESSAGE_BCC_TYPES.has(emailType)) return []
+  const recipient = to.trim().toLowerCase()
+  return setting
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e && e !== recipient)
 }
 
 /** Whether this send is permitted under the temporary alert pause. */
@@ -274,9 +296,11 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 
   const listUnsubscribeHeaders = buildListUnsubscribeHeaders(input.unsubscribeUrl)
   const replyTo = input.replyTo || process.env.ALERTS_REPLY_TO || undefined
+  const bcc = messageBcc(input.to, input.emailType)
   const body = JSON.stringify({
     from: FROM,
     to: input.to,
+    ...(bcc.length ? { bcc } : {}),
     subject: input.subject,
     html: input.html,
     ...(input.text ? { text: input.text } : {}),
@@ -587,7 +611,7 @@ export function buildNewMessageEmail(opts: {
   const bubbles = msgs
     .map(
       (m) =>
-        `<div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
+        `<div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
     )
     .join('')
 
@@ -626,6 +650,79 @@ ${replyHint}${already}`
 }
 
 /**
+ * A late first notice for a message whose email the alert pause held back
+ * (Aug 27 to Dec 29 2026). Sent by hand from /admin/messages, once per thread.
+ */
+export function buildMissedMessageEmail(opts: {
+  threadUrl: string
+  listingsUrl: string
+  listingTitle: string
+  ownerName?: string | null
+  /** When the message was written, already formatted: "November 22". */
+  sentOn: string
+  /** The unanswered messages, oldest first. */
+  messages: string[]
+  /** Set only when a mail-client Reply will reach the pilot (see `replyTo`). */
+  senderEmail?: string | null
+}): { subject: string; html: string; text: string } {
+  const first = opts.ownerName?.trim().split(/\s+/)[0]
+  const hello = first ? `Hi ${first},` : 'Hi,'
+  const msgs = opts.messages.map((m) => m.trim()).filter(Boolean)
+  const subject = `A pilot wrote to you about ${opts.listingTitle}`
+  const lead = `On ${opts.sentOn}, a pilot wrote to you on ClubHanger about your listing "${opts.listingTitle}". A bug on our site kept the email notification from reaching you. We're sorry about that, and it's now fixed.`
+  const intro = msgs.length === 1 ? 'Their message:' : 'Their messages:'
+  const replyHint = opts.senderEmail
+    ? `You can reply to this email to answer them directly at ${opts.senderEmail}, or reply on ClubHanger.`
+    : 'You can reply to them on ClubHanger.'
+  const closeHint = 'No longer available? You can close the listing under My Listings:'
+  const p = 'font-size:15px;line-height:1.6;color:#334155;margin:0 0 16px;'
+
+  const html = `<!doctype html>
+<html>
+  <head>${emailColorSchemeHead()}</head>
+  <body class="ch-body" style="margin:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
+      <p class="ch-text" style="${p}">${escapeHtml(hello)}</p>
+      <p class="ch-text" style="${p}">${escapeHtml(lead)}</p>
+      <p class="ch-text" style="${p}">${intro}</p>
+      ${msgs
+        .map(
+          (m) =>
+            `<div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
+        )
+        .join('')}
+      <p class="ch-text" style="${p}margin-top:16px;">${escapeHtml(replyHint)}</p>
+      <p style="margin:0 0 20px;">
+        <a href="${escapeAttr(opts.threadUrl)}"
+           style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
+          Reply on ClubHanger
+        </a>
+      </p>
+      <p class="ch-text" style="${p}">${closeHint} <a class="ch-brand" href="${escapeAttr(opts.listingsUrl)}" style="color:#0284c7;">${escapeHtml(opts.listingsUrl)}</a></p>
+      <p class="ch-text" style="${p}margin-bottom:0;">The ClubHanger team</p>
+    </div>
+  </body>
+</html>`
+
+  const text = `${hello}
+
+${lead}
+
+${intro}
+
+${msgs.map((m) => `> ${m.replace(/\n/g, '\n> ')}`).join('\n\n')}
+
+${replyHint}
+${opts.threadUrl}
+
+${closeHint} ${opts.listingsUrl}
+
+The ClubHanger team`
+
+  return { subject, html, text }
+}
+
+/**
  * Build the operator alert for a new inquiry on a seed/concierge listing. Unlike
  * the generic new-message email, this carries full context (persona, listing,
  * inquirer email, message body) so the operator can act straight from their inbox
@@ -654,7 +751,7 @@ export function buildSeedInquiryEmail(opts: {
         <tr><td style="padding:6px 0;color:#94a3b8;width:96px;">Listing</td><td style="padding:6px 0;"><a href="${escapeAttr(opts.listingUrl)}" style="color:#0284c7;">${escapeHtml(opts.listingTitle)}</a></td></tr>
         <tr><td style="padding:6px 0;color:#94a3b8;">From</td><td class="ch-text" style="padding:6px 0;">${escapeHtml(from)}</td></tr>
       </table>
-      <div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 22px;">${escapeHtml(opts.body)}</div>
+      <div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 22px;">${escapeHtml(opts.body)}</div>
       <p style="margin:0 0 8px;">
         <a href="${escapeAttr(opts.threadUrl)}"
            style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:11px 20px;border-radius:10px;">
@@ -1262,7 +1359,8 @@ function preheaderHtml(text: string): string {
  * (and mangling) the light cream/white inline styles. Insert once inside
  * `<head>`; pair with the `ch-body`/`ch-card`/`ch-heading`/`ch-text`/
  * `ch-muted`/`ch-brand` classes on whichever elements a builder wants
- * remapped — anything left unclassed (CTA buttons, status badges) keeps its
+ * remapped. `ch-card` changes only the box: a card with its own text (a quoted
+ * message) also needs `ch-heading`, or it is dark text on a dark box. Anything left unclassed (CTA buttons, status badges) keeps its
  * explicit light-mode colors in both schemes because those already carry
  * their own fixed-contrast background + text pair that reads fine regardless
  * of the surrounding page (deliberate, not an oversight).

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { FileText, ListChecks, Inbox, ClipboardCheck, FlaskConical, Plane, Workflow, Target, MapPin, DollarSign, ShieldCheck, MessageSquare, Bell } from 'lucide-react'
+import { FileText, ListChecks, Inbox, ClipboardCheck, FlaskConical, Plane, Workflow, Target, MapPin, DollarSign, ShieldCheck, MessageSquare, Bell, Eye, MailWarning } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const TABS = [
@@ -14,6 +14,8 @@ const TABS = [
   { href: '/admin/alerts', label: 'Alert Scoreboard', icon: Bell },
   { href: '/admin/backlog', label: 'Backlog', icon: ListChecks },
   { href: '/admin/review', label: 'Review Captures', icon: Inbox },
+  { href: '/admin/views', label: 'Listing Views', icon: Eye },
+  { href: '/admin/messages', label: 'Missed Messages', icon: MailWarning },
   { href: '/admin/listings', label: 'Review Listings', icon: ClipboardCheck },
   { href: '/admin/smoke', label: 'Smoke Tests', icon: FlaskConical },
   { href: '/admin/coverage', label: 'Bay Area Coverage', icon: MapPin },

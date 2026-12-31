@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
+import { isListedAdmin } from '@/lib/admin-auth'
+import { parseListingPath, recordListingView } from '@/lib/listingViews'
 import { appendTrail, promoteReason, recap } from '@/lib/visitorRadar'
 
 export const dynamic = 'force-dynamic'
@@ -194,20 +196,33 @@ function describe(event: string, path: string, props: Record<string, unknown> = 
   }
 }
 
-/** The signed-in user's email, if this beacon carries a Supabase session cookie. Null for anonymous visitors. */
-async function signedInEmail(request: NextRequest): Promise<string | null> {
+/** The signed-in user, if this beacon carries a Supabase session cookie. Null for anonymous visitors. */
+async function signedInUser(request: NextRequest): Promise<{ id: string; email: string | null } | null> {
   // Cheap gate first: no auth cookie, no lookup.
   if (!request.cookies.getAll().some((c) => /^sb-.*-auth-token/.test(c.name))) return null
   try {
     const supabase = await createServerSupabaseClient()
     const { data } = await supabase.auth.getUser()
-    return data.user?.email ?? null
+    return data.user ? { id: data.user.id, email: data.user.email ?? null } : null
   } catch {
     return null
   }
 }
 
+async function signedInEmail(request: NextRequest): Promise<string | null> {
+  return (await signedInUser(request))?.email ?? null
+}
+
 type Admin = ReturnType<typeof createAdminClient>
+
+/** Count a person's view of a listing page. Admins are left out. */
+async function countListingView(admin: Admin, request: NextRequest, path: string) {
+  const target = parseListingPath(path)
+  if (!target) return
+  const viewer = await signedInUser(request)
+  if (isListedAdmin(viewer?.email)) return
+  await recordListingView(admin, target, viewer?.id ?? null)
+}
 
 /**
  * Give a quiet session its Slack thread: a headline saying why it surfaced,
@@ -465,6 +480,7 @@ export async function POST(request: NextRequest) {
           first_path: path,
         })
       } else {
+        if (isPageview) await countListingView(admin, request, path)
         // A person. Log the session quietly; it gets a Slack thread only once it
         // earns one (see lib/visitorRadar.ts).
         const userEmail = await signedInEmail(request)
@@ -494,6 +510,9 @@ export async function POST(request: NextRequest) {
       }
     } else {
       const counters = { last_seen: new Date().toISOString(), event_count: (existing.event_count ?? 1) + 1 }
+      // Counted before any Slack call, so a Slack failure can't lose the view.
+      const person = !existing.is_bot && !isPreviewBot && !isDeclaredCrawler
+      if (isPageview && person) await countListingView(admin, request, path)
       const hasThread = !!existing.slack_thread_ts && existing.slack_thread_ts !== 'pending'
       if (existing.is_bot || isPreviewBot || isDeclaredCrawler || existing.slack_thread_ts === 'pending') {
         // Bots stay thread-less; a thread being created right now just counts this event.

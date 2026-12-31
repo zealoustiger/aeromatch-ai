@@ -26,6 +26,7 @@ import SeekerListingOwnerNudge from '@/components/SeekerListingOwnerNudge'
 import MatchCountNudge from '@/components/MatchCountNudge'
 import { countMatchingPartnershipsForSeeker, partnershipBrowseHrefForSeeker } from '@/lib/matchingQuery'
 import { countMatchingSeekerSubscribers } from '@/lib/alertMatchCounts'
+import AdminListingViews from '@/components/AdminListingViews'
 import AlertSignup from '@/components/AlertSignup'
 import SimilarSeekers from '@/components/SimilarSeekers'
 
@@ -351,6 +352,7 @@ export default async function SeekerDetailPage({
             </div>
 
             <h1 className="text-2xl font-bold text-slate-900">{s.title}</h1>
+            <AdminListingViews type="seeker" id={s.id} viewerEmail={user?.email} />
 
             <div className="mt-4 flex flex-wrap gap-4 text-sm text-slate-500">
               <span className="flex items-center gap-1.5">
