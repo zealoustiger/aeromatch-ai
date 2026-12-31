@@ -264,3 +264,94 @@ export function computeEarnings(input: EarningsInputs): EarningsResult {
     upfrontCoversMonthsOfFixedCost,
   }
 }
+
+export interface SellOrShareInputs {
+  /** What the whole plane would sell for (USD). */
+  planeValue: number
+  /** Partners the owner brings in. Shares are equal, so the owner keeps 1 / (partners + 1). */
+  partners: number
+  /** Hangar, insurance, annual inspection and other yearly costs that don't depend on hours (USD/yr). */
+  fixedPerYear: number
+  /** Broker's cut of a full sale, 0-100. Zero when the owner sells it themselves. */
+  brokerPct?: number
+  /** One-time cost of setting the partnership up (USD). */
+  setupCost?: number
+  /** What the owner has in the plane: purchase price plus improvements. Null when not given. */
+  costBasis?: number | null
+  /** Federal long-term capital gains rate, 0-100. */
+  gainRatePct?: number
+  /** Price of the plane they'd buy later if they sold this one, and the sales tax on it (0-100). */
+  nextPlanePrice?: number
+  salesTaxPct?: number
+}
+
+export interface SellOrShareSide {
+  /** Money in hand after the broker or setup cost, before income tax. */
+  cash: number
+  /** Value of the part of the plane still owned. */
+  keptValue: number
+  /** Yearly fixed cost still carried. */
+  fixedPerYear: number
+  /** Estimated federal tax on the gain now. Null when the cost basis is unknown. */
+  taxNow: number | null
+}
+
+export interface SellOrShareResult {
+  sharePrice: number
+  /** Fraction of the plane the owner keeps. */
+  keptFraction: number
+  sell: SellOrShareSide
+  share: SellOrShareSide
+  brokerFee: number
+  fixedSavedPerYear: number
+  /** Tax on the gain that sharing puts off (it is still owed when the kept share is sold). */
+  taxPutOff: number | null
+  /** Sales tax on a replacement plane the owner no longer needs to buy. */
+  nextPlaneSalesTax: number
+}
+
+/** Yearly hangar, insurance and annual inspection, from the same rules of thumb as the listing page. */
+export function estimateFixedPerYear(planeValue: number): number {
+  const e = estimateOwnershipCost(Math.max(0, planeValue || 0))
+  return e.insuranceAnnual + e.hangarAnnual + e.annualInspection
+}
+
+/**
+ * Selling the whole plane against selling equal shares and keeping one.
+ *
+ * Tax covers a plane flown for personal use only. Selling part of a property
+ * spreads its cost over the parts and taxes each sale on its own (26 CFR
+ * 1.61-6(a)); a loss on personal-use property isn't deductible (IRS Pub. 544),
+ * so a loss is zero tax, never a credit. Depreciated business planes are taxed
+ * differently and must not be run through this.
+ */
+export function compareSellOrShare(input: SellOrShareInputs): SellOrShareResult {
+  const pos = (n: number | null | undefined) => (Number.isFinite(n) ? Math.max(0, n as number) : 0)
+  const pct = (n: number | null | undefined) => Math.min(100, pos(n)) / 100
+  const value = pos(input.planeValue)
+  const partners = Math.max(1, Math.floor(pos(input.partners)))
+  const fixed = pos(input.fixedPerYear)
+  const setup = pos(input.setupCost)
+  const rate = pct(input.gainRatePct)
+  const basis = input.costBasis == null ? null : pos(input.costBasis)
+
+  const sharePrice = value / (partners + 1)
+  const keptFraction = 1 / (partners + 1)
+  const soldFraction = 1 - keptFraction
+  const sold = sharePrice * partners
+  const brokerFee = value * pct(input.brokerPct)
+
+  const sellTax = basis == null ? null : Math.max(0, value - brokerFee - basis) * rate
+  const shareTax = basis == null ? null : Math.max(0, sold - basis * soldFraction) * rate
+
+  return {
+    sharePrice,
+    keptFraction,
+    sell: { cash: value - brokerFee, keptValue: 0, fixedPerYear: 0, taxNow: sellTax },
+    share: { cash: sold - setup, keptValue: sharePrice, fixedPerYear: fixed * keptFraction, taxNow: shareTax },
+    brokerFee,
+    fixedSavedPerYear: fixed * soldFraction,
+    taxPutOff: sellTax == null || shareTax == null ? null : Math.max(0, sellTax - shareTax),
+    nextPlaneSalesTax: pos(input.nextPlanePrice) * pct(input.salesTaxPct),
+  }
+}
