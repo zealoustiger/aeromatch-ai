@@ -4,7 +4,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { computeCost, computeEarnings, estimateShareCosts, shareFractionFromType } from './calculators.ts'
+import {
+  compareSellOrShare,
+  computeCost,
+  computeEarnings,
+  estimateFixedPerYear,
+  estimateShareCosts,
+  shareFractionFromType,
+} from './calculators.ts'
 
 test('shareFractionFromType maps fractional shares', () => {
   assert.equal(shareFractionFromType('1/3'), 1 / 3)
@@ -131,4 +138,38 @@ test('earnings calculator — upfront buy-in runway (months of fixed cost covere
     expectedHoursPerShare: 10,
   })
   assert.equal(noFixedCost.upfrontCoversMonthsOfFixedCost, null)
+})
+
+test('sell or share: $90k plane, two partners, bought for $60k', () => {
+  const r = compareSellOrShare({
+    planeValue: 90000, partners: 2, fixedPerYear: 10900, brokerPct: 6, setupCost: 1000,
+    costBasis: 60000, gainRatePct: 15, nextPlanePrice: 90000, salesTaxPct: 9,
+  })
+  assert.equal(r.sharePrice, 30000)
+  assert.equal(r.sell.cash, 84600)
+  assert.equal(r.share.cash, 59000)
+  assert.equal(r.share.keptValue, 30000)
+  assert.equal(Math.round(r.fixedSavedPerYear), 7267)
+  assert.equal(Math.round(r.sell.taxNow!), 3690) // (90,000 - 5,400 - 60,000) x 15%
+  assert.equal(Math.round(r.share.taxNow!), 3000) // (60,000 - 40,000) x 15%
+  assert.equal(Math.round(r.taxPutOff!), 690)
+  assert.equal(r.nextPlaneSalesTax, 8100)
+})
+
+test('sell or share: a loss is no tax, and an unknown cost gives no tax figure', () => {
+  const loss = compareSellOrShare({ planeValue: 90000, partners: 1, fixedPerYear: 0, costBasis: 120000, gainRatePct: 15 })
+  assert.equal(loss.sell.taxNow, 0)
+  assert.equal(loss.share.taxNow, 0)
+  assert.equal(loss.taxPutOff, 0)
+  const unknown = compareSellOrShare({ planeValue: 90000, partners: 1, fixedPerYear: 0, gainRatePct: 15 })
+  assert.equal(unknown.sell.taxNow, null)
+  assert.equal(unknown.taxPutOff, null)
+})
+
+test('sell or share: bad input never gives NaN', () => {
+  const r = compareSellOrShare({ planeValue: NaN, partners: 0, fixedPerYear: NaN, setupCost: 0 })
+  assert.equal(r.sharePrice, 0)
+  assert.equal(r.keptFraction, 0.5)
+  assert.equal(r.share.fixedPerYear, 0)
+  assert.equal(estimateFixedPerYear(90000), 10900)
 })

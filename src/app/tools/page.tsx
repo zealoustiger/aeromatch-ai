@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { Calculator, TrendingUp, ArrowRight } from 'lucide-react'
+import { Calculator, Scale, TrendingUp, ArrowRight } from 'lucide-react'
 import { SITE_URL, SITE_NAME, DEFAULT_OG_IMAGE } from '@/lib/seo'
 import Breadcrumbs from '@/components/Breadcrumbs'
 import AlertSignup from '@/components/AlertSignup'
@@ -46,6 +46,13 @@ const TOOLS = [
       'Own a plane that sits idle? Model how much bringing on partners could offset your hangar, insurance, and annual reserve.',
     icon: TrendingUp,
   },
+  {
+    href: '/tools/sell-or-share',
+    title: 'Sell or share calculator',
+    description:
+      'Thinking of selling your plane? See the cash, costs and taxes of selling shares and keeping one, next to selling it outright.',
+    icon: Scale,
+  },
 ]
 
 export default async function ToolsHubPage() {
@@ -82,7 +89,7 @@ export default async function ToolsHubPage() {
           Aircraft partnership calculators
         </h1>
         <p className="mt-4 text-lg leading-relaxed text-slate-500">
-          Two free, no-signup calculators to run the numbers before you share a plane — whether
+          Three free, no-signup calculators to run the numbers before you share a plane — whether
           you&apos;re buying into a partnership or offering shares in an aircraft you already own.
         </p>
       </header>
@@ -115,7 +122,7 @@ export default async function ToolsHubPage() {
 
       {/* sourcePath must be a real, matchable route (see alert-digest's
           parseSourcePath) — bare "/partnerships" already is. This hub links to
-          both calculators, so the box stays general rather than picking a side. */}
+          every calculator, so the box stays general rather than picking a side. */}
       <AlertSignup noun="partnership" sourcePath="/partnerships" className="mt-10" source="tools_hub" matchCount={matchResult?.count} />
 
       <script

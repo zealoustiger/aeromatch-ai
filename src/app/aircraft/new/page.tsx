@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import PostAircraftForm from '@/components/PostAircraftForm'
 import PostTypeTabs from '@/components/PostTypeTabs'
@@ -24,6 +25,13 @@ export default async function NewAircraftPage() {
           <h1 className="text-2xl font-bold text-slate-900">Sell Your Aircraft</h1>
           <p className="mt-2 text-slate-500">
             List your aircraft for sale for free. Reach pilots and buyers across the country.
+          </p>
+          <p className="mt-2 text-sm text-slate-600">
+            Would you rather keep flying it?{' '}
+            <Link href="/tools/sell-or-share" className="font-medium text-sky-700 underline">
+              See what selling shares would bring in
+            </Link>
+            .
           </p>
         </div>
         <PostAircraftForm isLoggedIn={!!user} userPhone={user?.user_metadata?.contact_phone} />
