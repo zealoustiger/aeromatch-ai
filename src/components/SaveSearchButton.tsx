@@ -2,17 +2,31 @@
 
 import { useState, useEffect, useRef, useTransition } from 'react'
 import Link from 'next/link'
-import { useSearchParams, useRouter } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { Bookmark, CheckCircle, ArrowRight } from 'lucide-react'
 import { createClient } from '@/lib/supabase'
 import { saveSearch } from '@/app/actions'
 import { autoNameSearch } from '@/lib/savedSearchName'
+import { track } from '@/lib/analytics'
+import { isLocallySubscribed } from '@/lib/alertLocalSubscriptions'
+import { describeLocalAlertContext } from '@/lib/alertEditCriteria'
+import { stripNonFilterParams } from '@/lib/shareAlertLink'
+import SaveSearchEmailDialog from './SaveSearchEmailDialog'
 import type { User } from '@supabase/supabase-js'
 
-// Marker appended to the post-auth `next=` URL so a logged-out user's "save this
-// search" intent survives the sign-in round trip and auto-completes on return —
+// Signed-out visitors save with just an email (SaveSearchEmailDialog). This marker is for
+// the ones who choose to sign in instead: appended to the post-auth `next=` URL, their
+// "save this search" intent survives the sign-in round trip and auto-completes on return —
 // mirrors the ?contact=1 pattern the message buttons use to auto-open a thread.
 const SAVE_INTENT_PARAM = 'saveSearch'
+
+// The confirmation shown in place of the button. Email-only saves live on the alerts page.
+const DONE = {
+  saved: { label: 'Search saved', href: '/searches', link: 'View in Saved Searches' },
+  already: { label: 'Already saved', href: '/searches', link: 'View in Saved Searches' },
+  email: { label: 'Check your email to confirm', href: '/alerts/manage', link: 'Manage' },
+  'already-email': { label: 'Already saved', href: '/alerts/manage', link: 'Manage' },
+} as const
 
 export default function SaveSearchButton({
   basePath = '/partnerships',
@@ -25,11 +39,11 @@ export default function SaveSearchButton({
   fullWidth?: boolean
 }) {
   const searchParams = useSearchParams()
-  const router = useRouter()
   const [user, setUser] = useState<User | null>(null)
   // After a save we swap the button for a confirmation that links to /searches.
-  // `already` distinguishes a fresh save from a duplicate of an identical search.
-  const [done, setDone] = useState<null | { already: boolean }>(null)
+  // `params` ties it to the search that was saved, so changing a filter brings the button back.
+  const [done, setDone] = useState<null | { params: string; kind: keyof typeof DONE }>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [isPending, startTransition] = useTransition()
   const didAutoSave = useRef(false)
@@ -43,13 +57,14 @@ export default function SaveSearchButton({
     return () => subscription.unsubscribe()
   }, [])
 
-  // Active filters minus our auth round-trip marker — this is what we actually save
-  // and auto-name from (the marker must never leak into the stored search query).
+  // Active filters minus our auth round-trip marker and any campaign tags — this is what
+  // we actually save and auto-name from (neither may leak into the stored search query).
   const cleanParams = (() => {
     const sp = new URLSearchParams(searchParams.toString())
     sp.delete(SAVE_INTENT_PARAM)
-    return sp.toString()
+    return stripNonFilterParams(sp.toString())
   })()
+  const sourcePath = `${basePath}?${cleanParams}`
 
   // One-shot save: auto-name from the active filters and persist. Shared by the
   // click handler and the post-auth auto-trigger.
@@ -61,10 +76,10 @@ export default function SaveSearchButton({
       if (result.error) {
         // A same-name collision means this exact search is already saved — treat as
         // success (still point them to where it lives) rather than a scary error.
-        if (/already have a search/i.test(result.error)) setDone({ already: true })
+        if (/already have a search/i.test(result.error)) setDone({ params: cleanParams, kind: 'already' })
         else setErrorMsg(result.error)
       } else {
-        setDone({ already: false })
+        setDone({ params: cleanParams, kind: 'saved' })
       }
     })
   }
@@ -85,20 +100,37 @@ export default function SaveSearchButton({
 
   if (!cleanParams) return null
 
-  // One click: auto-name from the active filters and save immediately. No naming
-  // step — the user renames later on /searches (slice 2). Signed-out → auth with an
-  // intent marker, then back to this exact filtered search where the save
-  // auto-completes (above).
-  function handleSaveClick() {
-    if (!user) {
-      const next = `${basePath}?${cleanParams}&${SAVE_INTENT_PARAM}=1`
-      router.push(`/auth?next=${encodeURIComponent(next)}`)
+  // Signed in: one click auto-names the search and saves it (renamed later on /searches).
+  // Signed out: ask for an email right here instead of sending them to a sign-in page.
+  async function handleSaveClick() {
+    if (user) return runSave()
+    // `user` is null until the check on mount resolves; don't ask a member for their email.
+    const { data } = await createClient().auth.getSession()
+    if (data.session) return runSave()
+    if (isLocallySubscribed(sourcePath)) {
+      setDone({ params: cleanParams, kind: 'already-email' })
       return
     }
-    runSave()
+    track('alert_capture_opened', { source_path: sourcePath, source: 'save_search' })
+    setDialogOpen(true)
   }
 
-  if (done) {
+  const dialog = dialogOpen && (
+    <SaveSearchEmailDialog
+      name={autoNameSearch(cleanParams, basePath)}
+      // Aircraft emails read better with the plain filter description; the partnership
+      // and seeker ones leave out budget and share size, so those use the full name.
+      context={(basePath === '/aircraft' && describeLocalAlertContext(sourcePath)) || autoNameSearch(cleanParams, basePath)}
+      sourcePath={sourcePath}
+      signInHref={`/auth?next=${encodeURIComponent(`${sourcePath}&${SAVE_INTENT_PARAM}=1`)}`}
+      onClose={(saved) => {
+        setDialogOpen(false)
+        if (saved) setDone({ params: cleanParams, kind: 'email' })
+      }}
+    />
+  )
+
+  if (done && done.params === cleanParams) {
     return (
       <div
         className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700${
@@ -107,13 +139,13 @@ export default function SaveSearchButton({
       >
         <span className="flex items-center gap-1.5">
           <CheckCircle className="h-4 w-4" />
-          {done.already ? 'Already saved' : 'Search saved'}
+          {DONE[done.kind].label}
         </span>
         <Link
-          href="/searches"
+          href={DONE[done.kind].href}
           className="inline-flex items-center gap-0.5 font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-900"
         >
-          View in Saved Searches <ArrowRight className="h-3.5 w-3.5" />
+          {DONE[done.kind].link} <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
     )
@@ -135,6 +167,7 @@ export default function SaveSearchButton({
         {isPending ? 'Saving…' : 'Save this search'}
       </button>
       {errorMsg && <p className="mt-1 text-xs text-red-600">{errorMsg}</p>}
+      {dialog}
     </div>
   )
 }

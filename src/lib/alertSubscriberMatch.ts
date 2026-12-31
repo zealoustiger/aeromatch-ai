@@ -118,7 +118,7 @@ export interface PartnershipListingFields {
  * Does this one partnership satisfy an alert's target filters right now?
  * Mirrors the digest cron / `alertMatchCounts.ts`'s query semantics for the
  * same fields (make: case-insensitive substring; model: exact-match
- * comma-joined multi-select, same shape `applyPartnershipModelFilter` applies
+ * comma-joined multi-select, same shape `applyModelFilter` applies
  * to a query; state: exact; airport: within the resolved ICAO list) but
  * evaluated against a single row instead of a query.
  *

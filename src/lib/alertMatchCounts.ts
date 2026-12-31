@@ -4,7 +4,7 @@ import { getStateBySlug, getMakeBySlug, getMakeModel, STATE_NAMES, SITE_URL } fr
 import { matchesModelFilter } from './seekerModelFilter'
 import { parseGradeFilter, gradeQueryPlan, type Grade } from './listingQuality'
 import { parseAvionicsFilter, fetchAvionicsMatchIds, avionicsMatch } from './avionicsClassify'
-import { applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from './partnershipModelFilter'
+import { applyModelFilter, applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from './partnershipModelFilter'
 import { getAirportsWithinRadius } from './airports'
 import { pickRealPhoto, getPlaceholderPhoto } from './aircraftPhotos'
 import { formatShareType, formatPriceK } from './utils'
@@ -280,7 +280,7 @@ async function countActiveAircraft(
 
   if (since) q = q.gte('first_seen_at', since)
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  if (target.model) q = q.eq('model', target.model)
+  q = applyModelFilter(q, target.model)
   if (target.modelPattern) q = q.ilike('model', target.modelPattern)
   if (target.notModelPattern) q = q.not('model', 'ilike', target.notModelPattern)
   if (target.modelLike) q = q.ilike('model', `${target.modelLike.replace(/[%,]/g, '')}%`)
@@ -631,7 +631,7 @@ export async function getNarrowSuggestions(
       .gte('asking_price', PARTS_PRICE_FLOOR)
       .limit(3000)
     if (target.make) q = q.ilike('make', `%${target.make}%`)
-    if (target.model) q = q.eq('model', target.model)
+    q = applyModelFilter(q, target.model)
     if (target.state) q = q.eq('state', target.state)
     if (target.minPrice) q = q.gte('asking_price', parseInt(target.minPrice, 10))
     const { data } = await q
@@ -687,7 +687,7 @@ async function previewAircraft(
     .gte('asking_price', PARTS_PRICE_FLOOR)
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  if (target.model) q = q.eq('model', target.model)
+  q = applyModelFilter(q, target.model)
   if (target.modelPattern) q = q.ilike('model', target.modelPattern)
   if (target.notModelPattern) q = q.not('model', 'ilike', target.notModelPattern)
   if (target.modelLike) q = q.ilike('model', `${target.modelLike.replace(/[%,]/g, '')}%`)

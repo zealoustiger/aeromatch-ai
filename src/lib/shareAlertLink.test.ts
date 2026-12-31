@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { withShareParam, stripShareParam } from './shareAlertLink.ts'
+import { withShareParam, stripShareParam, stripNonFilterParams } from './shareAlertLink.ts'
 
 test('appends ?share=alert when the source_path has no query string', () => {
   assert.equal(withShareParam('/aircraft/cessna/172'), '/aircraft/cessna/172?share=alert')
@@ -36,4 +36,16 @@ test('stripShareParam is a no-op when there is no share param', () => {
 
 test('stripShareParam is a no-op on an empty source_path', () => {
   assert.equal(stripShareParam(''), '')
+})
+
+test('campaign tags are not part of a saved search', () => {
+  assert.equal(
+    stripShareParam('/aircraft?utm_source=chatgpt.com&make=Piper&max_price=130000'),
+    '/aircraft?make=Piper&max_price=130000'
+  )
+  assert.equal(stripNonFilterParams('utm_source=chatgpt.com'), '')
+})
+
+test('a query with nothing to strip keeps its exact encoding', () => {
+  assert.equal(stripNonFilterParams('q=a%20b&airports=KHWD,KOAK'), 'q=a%20b&airports=KHWD,KOAK')
 })

@@ -11,8 +11,9 @@ export function parsePartnershipModelList(model: string | undefined): string[] {
 /** Applies a partnership target's `model` field to a query with the exact same
  *  exact-match OR semantics `/partnerships`'s own filter uses (single `.eq`,
  *  multiple `.in`) — `partnerships.model` is a plain column, unlike aircraft's
- *  `avionics text[]`, so no async classify/narrowing pass is needed here. */
-export function applyPartnershipModelFilter(q: any, model: string | undefined): any {
+ *  `avionics text[]`, so no async classify/narrowing pass is needed here.
+ *  Aircraft alerts use it too: `/aircraft`'s model filter has the same shape. */
+export function applyModelFilter(q: any, model: string | undefined): any {
   const models = parsePartnershipModelList(model)
   if (models.length === 1) return q.eq('model', models[0])
   if (models.length > 1) return q.in('model', models)
@@ -47,7 +48,7 @@ export function parsePartnershipAlertExtras(params: URLSearchParams): Partnershi
 /** Model, share size and budget, exactly as `partnershipsQuery.ts` applies them,
  *  so an alert only emails what its own search shows. Airports are resolved by the caller. */
 export function applyPartnershipAlertFilters(q: any, target: PartnershipAlertExtras & { model?: string }): any {
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyModelFilter(q, target.model)
   if (target.shareType) q = q.eq('share_type', target.shareType)
   if (target.maxMonthly !== undefined) q = q.lte('monthly_fixed', target.maxMonthly)
   if (target.maxBuyIn !== undefined) q = q.lte('buy_in_price', target.maxBuyIn)
