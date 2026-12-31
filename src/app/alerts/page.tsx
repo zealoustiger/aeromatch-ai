@@ -9,7 +9,7 @@ import { BASE_INTEREST_PATHS } from '@/lib/alertsLandingInterests'
 export const metadata: Metadata = {
   title: 'Get aircraft & partnership alerts — ClubHanger',
   description:
-    'Get emailed the moment a new aircraft for sale or partnership share matches what you want. No account needed; one-click unsubscribe.',
+    'Get emailed the moment a new aircraft for sale or partnership share matches what you want. No account needed; easy unsubscribe.',
   alternates: { canonical: `${SITE_URL}/alerts` },
   openGraph: {
     title: 'Never miss the right aircraft — ClubHanger alerts',

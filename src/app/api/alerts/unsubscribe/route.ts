@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { SITE_URL } from '@/lib/seo'
 import { parseAlertTokens } from '@/lib/alertTokenList'
+import { isFromUnsubscribePage } from '@/lib/unsubscribeRequest'
 
 export const dynamic = 'force-dynamic'
 
-// Shared by GET (human click) and POST (RFC 8058 one-click). Service role,
+// Called only by POST. Service role,
 // because anon can't UPDATE `alerts` (RLS). Fails soft — returns false rather
 // than throwing. `token` is usually a single alert's token, but a combined
 // digest email (see alert-digest cron) links here with a comma-separated
@@ -51,34 +52,26 @@ async function applyUnsubscribe(token: string): Promise<boolean> {
   }
 }
 
-// One-click unsubscribe. Every alert email links here with the row's
-// `unsubscribe_token`; we flip the alert to unsubscribed (works from any prior
-// state — pending or confirmed) and land the visitor on a friendly status page.
+// The full token list is forwarded, so the status page's recovery box ("get
+// fewer emails instead") can apply to every alert a combined send covered.
+const statusUrl = (state: string, token?: string) =>
+  `${SITE_URL}/alerts/status?state=${state}${token ? `&token=${encodeURIComponent(token)}` : ''}`
+
+// Every alert email links here. Opening the link only shows a page with an
+// Unsubscribe button, since email scanners open links too.
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
-  // Unsubscribed lands with the FULL token list forwarded, so the status
-  // page's recovery box ("get fewer emails instead" — see pauseAlertByToken
-  // et al.) can apply to every alert a combined-send unsubscribed, not just
-  // the first. The status page and the *ByToken actions both parse this the
-  // same way (parseAlertTokens), so a single-token link behaves exactly as
-  // before.
-  const dest = (state: string) =>
-    NextResponse.redirect(
-      `${SITE_URL}/alerts/status?state=${state}${state === 'unsubscribed' && token ? `&token=${encodeURIComponent(token)}` : ''}`
-    )
-
-  if (!token) return dest('invalid')
-  const ok = await applyUnsubscribe(token)
-  return dest(ok ? 'unsubscribed' : 'invalid')
+  return NextResponse.redirect(token ? statusUrl('unsubscribe', token) : statusUrl('invalid'))
 }
 
-// RFC 8058 one-click unsubscribe. Mail clients (Gmail/Yahoo's native
-// "Unsubscribe" button, triggered by the `List-Unsubscribe`/`List-Unsubscribe-Post`
-// headers) POST here directly — no user-visible page, no redirect. The RFC
-// requires a fast, non-interactive response, so this never redirects to the
-// status page the way GET does.
+// Two callers: that page's button, which gets a page back, and a mail app's
+// built-in unsubscribe (RFC 8058), which must get a plain response.
 export async function POST(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
+  if (await isFromUnsubscribePage(req)) {
+    const ok = !!token && (await applyUnsubscribe(token))
+    return NextResponse.redirect(ok ? statusUrl('unsubscribed', token) : statusUrl('invalid'), 303)
+  }
   if (!token) return new NextResponse(null, { status: 400 })
   await applyUnsubscribe(token)
   return new NextResponse(null, { status: 200 })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { SITE_URL } from '@/lib/seo'
+import { isFromUnsubscribePage } from '@/lib/unsubscribeRequest'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,13 +28,18 @@ async function stopMatchEmails(token: string | null): Promise<boolean> {
   return true
 }
 
+/** Opening the link only shows a page with a button, since email scanners open links too. */
 export async function GET(req: NextRequest) {
-  const ok = await stopMatchEmails(req.nextUrl.searchParams.get('token'))
-  return NextResponse.redirect(`${SITE_URL}/alerts/status?state=${ok ? 'match-off' : 'invalid'}`)
+  const token = req.nextUrl.searchParams.get('token')?.trim()
+  return NextResponse.redirect(
+    `${SITE_URL}/alerts/status?state=${token ? `match-unsubscribe&token=${encodeURIComponent(token)}` : 'invalid'}`
+  )
 }
 
-/** RFC 8058 one-click, called by mail clients. */
+/** Called by that page's button, and by mail apps' built-in unsubscribe (RFC 8058). */
 export async function POST(req: NextRequest) {
+  const fromPage = await isFromUnsubscribePage(req)
   const ok = await stopMatchEmails(req.nextUrl.searchParams.get('token'))
+  if (fromPage) return NextResponse.redirect(`${SITE_URL}/alerts/status?state=${ok ? 'match-off' : 'invalid'}`, 303)
   return new NextResponse(null, { status: ok ? 200 : 400 })
 }
