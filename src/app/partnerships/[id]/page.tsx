@@ -1008,6 +1008,7 @@ export default async function PartnershipDetailPage({
                     contactPhone={p.contact_phone}
                     contactMethod={p.contact_method}
                     posterId={p.poster_id}
+                    sourceUrl={p.source_url}
                     alertContext={p.make ? [p.make, p.model].filter(Boolean).join(' ') : undefined}
                     alertSourcePath={
                       p.make
@@ -1115,6 +1116,7 @@ export default async function PartnershipDetailPage({
       <ContactBar
         listingId={p.id}
         posterId={p.poster_id}
+        sourceUrl={p.source_url}
         title={p.title}
         contactEmail={p.contact_email}
         contactPhone={p.contact_phone}

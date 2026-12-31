@@ -13,8 +13,9 @@
  *                  lib/craigslist-partnerships.mjs)
  *
  * Like ingest-controller.mjs, this:
- *  - stores rows as status='admin' (public marketplace gate is 'active'), so
- *    nothing leaks to users — only the admin /admin/listings view shows them,
+ *  - stores new rows as status='admin' (public marketplace gate is 'active'), so
+ *    nothing leaks to users until someone publishes it,
+ *  - leaves published or closed rows alone, apart from last_seen_at,
  *  - dedups by (source, source_id) — partnership ads rarely list an N-number,
  *  - keeps the source_url so the admin can click through to the original.
  *
@@ -34,6 +35,7 @@ import {
   extractYear,
 } from './lib/ingest-core.mjs'
 import { unlockerFetch, hasUnlocker } from './lib/unlocker.mjs'
+import { splitReviewed } from './lib/keep-published.mjs'
 import {
   CRAIGSLIST_METROS,
   craigslistSearchUrl,
@@ -414,10 +416,16 @@ async function scrapeCraigslist() {
 async function upsertRows(rows, now) {
   if (!rows.length) return 0
   const sources = [...new Set(rows.map((r) => r.source))]
-  const { data: existing } = await supa
+  const { data: existing, error: readError } = await supa
     .from('partnerships')
-    .select('source, source_id, first_seen_at')
+    .select('id, source, source_id, status, first_seen_at')
     .in('source', sources)
+    .in('source_id', rows.map((r) => r.source_id))
+  // Without this read we can't tell published rows apart, and writing would hide them.
+  if (readError) {
+    log('  could not read existing rows, nothing written:', readError.message)
+    return 0
+  }
   const firstSeen = new Map((existing || []).map((r) => [`${r.source}:${r.source_id}`, r.first_seen_at]))
 
   const payload = rows.map((r) => normRow({
@@ -433,9 +441,15 @@ async function upsertRows(rows, now) {
     }
     return 0
   }
+  const { write, seenIds } = splitReviewed(payload, existing || [])
+  if (seenIds.length) {
+    const { error } = await supa.from('partnerships').update({ last_seen_at: now }).in('id', seenIds)
+    if (error) log('  last-seen update error:', error.message)
+    else log(`  ${seenIds.length} reviewed listing(s) seen again, left as they are`)
+  }
   let upserted = 0
-  for (let i = 0; i < payload.length; i += 100) {
-    const slice = payload.slice(i, i + 100)
+  for (let i = 0; i < write.length; i += 100) {
+    const slice = write.slice(i, i + 100)
     const { error } = await supa.from('partnerships').upsert(slice, { onConflict: 'source,source_id' })
     if (error) log('  upsert error:', error.message)
     else upserted += slice.length
