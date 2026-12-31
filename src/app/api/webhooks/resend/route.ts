@@ -5,7 +5,7 @@ import {
   extractComplainedEmails,
   extractEngagementEvent,
 } from '@/lib/resendWebhook'
-import { pauseAlertsForBouncedEmail, unsubscribeAlertsForComplainedEmail } from '@/lib/alertBounce'
+import { pauseAlertsForBouncedEmail, stopMatchEmailsFor, unsubscribeAlertsForComplainedEmail } from '@/lib/alertBounce'
 import { createAdminClient } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
@@ -58,9 +58,11 @@ export async function POST(request: NextRequest) {
   try {
     for (const email of bouncedEmails) {
       await pauseAlertsForBouncedEmail(email)
+      await stopMatchEmailsFor(email)
     }
     for (const email of complainedEmails) {
       await unsubscribeAlertsForComplainedEmail(email)
+      await stopMatchEmailsFor(email)
     }
     if (engagementEvent) {
       // Health log for the /admin/alerts "Email engagement" panel (see

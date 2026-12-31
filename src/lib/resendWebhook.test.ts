@@ -225,3 +225,8 @@ test('extractEngagementEvent is defensive against malformed/partial payloads', (
     recipient: null,
   })
 })
+
+test('extractEngagementEvent reads the type tag from the flat object Resend sends', () => {
+  const event = extractEngagementEvent({ type: 'email.opened', data: { tags: { type: 'price-drop' }, to: ['a@example.com'] } })
+  assert.equal(event?.emailType, 'price-drop')
+})
