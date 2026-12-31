@@ -1,7 +1,7 @@
 import { test as it, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { dueForReminder, isOperatorEmail, missedRun, pickReplyTo, unansweredRun, REMINDER_AFTER_MS, REMINDER_MAX_AGE_MS } from './messageNotifyRules.ts'
-import { buildMissedMessageEmail, buildNewMessageEmail, isEmailAllowed, messageBcc, sendEmail } from './email.ts'
+import { buildMissedMessageEmail, buildNewMessageEmail, buildSeedInquiryEmail, isEmailAllowed, messageBcc, sendEmail } from './email.ts'
 
 const expect = (actual: unknown) => ({
   toEqual: (v: unknown) => assert.deepEqual(actual, v),
@@ -207,5 +207,20 @@ describe('messageBcc', () => {
     expect(bodies[0].to).toBe('owner@example.com')
     expect((bodies[0].bcc as string[]).length).toBe(1)
     expect(bodies[1].bcc).toBe(undefined)
+  })
+})
+
+describe('quoted messages in dark mode', () => {
+  it('recolours the text along with the box', () => {
+    const quote = 'Is the share available?'
+    const emails = [
+      buildNewMessageEmail({ threadUrl: 'u', messages: [quote] }),
+      buildNewMessageEmail({ threadUrl: 'u', messages: [quote], reminder: true }),
+      buildMissedMessageEmail({ threadUrl: 'u', listingsUrl: 'l', listingTitle: 't', sentOn: 'November 22', messages: [quote] }),
+      buildSeedInquiryEmail({ personaName: 'p', listingTitle: 't', listingUrl: 'u', threadUrl: 'u', inquirerEmail: null, body: quote }),
+    ]
+    for (const e of emails) {
+      assert.match(e.html, new RegExp(`class="ch-card ch-heading"[^>]*>${quote.replace('?', '\\?')}`))
+    }
   })
 })

@@ -602,7 +602,7 @@ export function buildNewMessageEmail(opts: {
   const bubbles = msgs
     .map(
       (m) =>
-        `<div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
+        `<div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
     )
     .join('')
 
@@ -679,7 +679,7 @@ export function buildMissedMessageEmail(opts: {
       ${msgs
         .map(
           (m) =>
-            `<div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
+            `<div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 10px;">${escapeHtml(m)}</div>`
         )
         .join('')}
       <p class="ch-text" style="${p}margin-top:16px;">${escapeHtml(replyHint)}</p>
@@ -689,7 +689,7 @@ export function buildMissedMessageEmail(opts: {
           Reply on ClubHanger
         </a>
       </p>
-      <p class="ch-text" style="${p}">${closeHint} <a href="${escapeAttr(opts.listingsUrl)}" style="color:#0284c7;">${escapeHtml(opts.listingsUrl)}</a></p>
+      <p class="ch-text" style="${p}">${closeHint} <a class="ch-brand" href="${escapeAttr(opts.listingsUrl)}" style="color:#0284c7;">${escapeHtml(opts.listingsUrl)}</a></p>
       <p class="ch-text" style="${p}margin-bottom:0;">The ClubHanger team</p>
     </div>
   </body>
@@ -742,7 +742,7 @@ export function buildSeedInquiryEmail(opts: {
         <tr><td style="padding:6px 0;color:#94a3b8;width:96px;">Listing</td><td style="padding:6px 0;"><a href="${escapeAttr(opts.listingUrl)}" style="color:#0284c7;">${escapeHtml(opts.listingTitle)}</a></td></tr>
         <tr><td style="padding:6px 0;color:#94a3b8;">From</td><td class="ch-text" style="padding:6px 0;">${escapeHtml(from)}</td></tr>
       </table>
-      <div class="ch-card" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 22px;">${escapeHtml(opts.body)}</div>
+      <div class="ch-card ch-heading" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;margin:0 0 22px;">${escapeHtml(opts.body)}</div>
       <p style="margin:0 0 8px;">
         <a href="${escapeAttr(opts.threadUrl)}"
            style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:11px 20px;border-radius:10px;">
@@ -1324,7 +1324,8 @@ function preheaderHtml(text: string): string {
  * (and mangling) the light cream/white inline styles. Insert once inside
  * `<head>`; pair with the `ch-body`/`ch-card`/`ch-heading`/`ch-text`/
  * `ch-muted`/`ch-brand` classes on whichever elements a builder wants
- * remapped — anything left unclassed (CTA buttons, status badges) keeps its
+ * remapped. `ch-card` changes only the box: a card with its own text (a quoted
+ * message) also needs `ch-heading`, or it is dark text on a dark box. Anything left unclassed (CTA buttons, status badges) keeps its
  * explicit light-mode colors in both schemes because those already carry
  * their own fixed-contrast background + text pair that reads fine regardless
  * of the surrounding page (deliberate, not an oversight).
