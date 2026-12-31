@@ -7,7 +7,7 @@ import { applySeekerAlertFilters, parseSeekerAlertExtras } from './seekerAlertFi
 
 function recorder() {
   const calls: unknown[][] = []
-  const q: any = new Proxy({}, { get: (_t, m) => (...args: unknown[]) => (calls.push([m, ...args]), q) })
+  const q: object = new Proxy({}, { get: (_t, m) => (...args: unknown[]) => (calls.push([m, ...args]), q) })
   return { q, calls }
 }
 
