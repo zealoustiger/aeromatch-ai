@@ -1511,6 +1511,8 @@ async function sendStrandedPendingReminders(
       sendEmail({ to: row.email, subject, html, text, unsubscribeUrl, emailType: 'alert-confirm' })
     )
     if (!gate.attempted) continue
+    // One-time email: a held one stays eligible, so lifting the pause doesn't skip it.
+    if (!gate.value.sent && gate.value.reason === 'suppressed') continue
     if (isTerminalSendOutcome(gate.value)) {
       await supabase
         .from('alerts')
@@ -1611,8 +1613,10 @@ async function sendWidenSuggestionEmails(
 
   let widenSuggestionsSent = 0
   let failed = 0
+  // One per person per run; their other quiet alerts wait for the next one.
+  const written = new Set<string>()
   for (const row of data ?? []) {
-    if (!row.unsubscribe_token) continue
+    if (!row.unsubscribe_token || written.has(row.email.toLowerCase())) continue
 
     const target = parseEditableAlertTarget(row.source_path)
     if (!target) continue
@@ -1638,10 +1642,13 @@ async function sendWidenSuggestionEmails(
       samples: widenedMatch.samples,
     })
 
+    written.add(row.email.toLowerCase())
     const gate = await pacer.send(() =>
       sendEmail({ to: row.email, subject, html, text, unsubscribeUrl, emailType: 'widen-suggestion' })
     )
     if (!gate.attempted) continue
+    // One-time email: a held one stays eligible, so lifting the pause doesn't skip it.
+    if (!gate.value.sent && gate.value.reason === 'suppressed') continue
     if (isTerminalSendOutcome(gate.value)) {
       await supabase
         .from('alerts')
@@ -1705,6 +1712,8 @@ async function sendDormantSubscriberRepermissionEmails(
       sendEmail({ to: row.email, subject, html, text, unsubscribeUrl, emailType: 'repermission' })
     )
     if (!gate.attempted) continue
+    // One-time email: a held one stays eligible, so lifting the pause doesn't skip it.
+    if (!gate.value.sent && gate.value.reason === 'suppressed') continue
     if (isTerminalSendOutcome(gate.value)) {
       let { error } = await supabase.from('alerts').update({ repermission_sent_at: nowIso }).eq('id', row.id)
       if (error) console.error('[alert-digest] repermission_sent_at stamp error:', error.message)

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isEmailAllowed } from './email.ts'
+import { isEmailAllowed, withPostalAddress } from './email.ts'
 import { ADMIN_TEST_TYPES, EMAIL_CATALOG } from './emailCatalog.ts'
 
 const all = EMAIL_CATALOG.flatMap((g) => g.emails)
@@ -36,8 +36,15 @@ test('keys are unique', () => {
   assert.equal(new Set(all.map((e) => e.key)).size, all.length)
 })
 
-test('the pause holds alerts, not emails people asked for', () => {
+test('with no mailing address set, alerts are held but emails people asked for are not', () => {
   const allowed = (type: string) => isEmailAllowed('stranger@example.com', type)
   for (const type of ['alert-confirm', 'email-change-confirm', 'manage-link']) assert.equal(allowed(type), true, type)
   for (const type of ['alert-digest', 'match-alert', 'price-drop']) assert.equal(allowed(type), false, type)
+})
+
+test('the mailing address goes in both versions, escaped', () => {
+  const e = withPostalAddress({ html: '<body><p>Hi</p></body>', text: 'Hi' }, '1 A & B St')
+  assert.match(e.html, /Hi<\/p><p[^>]*>ClubHanger &middot; 1 A &amp; B St<\/p>\s*<\/body>/)
+  assert.equal(e.text, 'Hi\n\nClubHanger, 1 A & B St')
+  assert.equal(withPostalAddress(e, ''), e)
 })
