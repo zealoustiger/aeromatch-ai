@@ -39,7 +39,7 @@ import { parseGradeFilter, gradeQueryPlan, type Grade } from '@/lib/listingQuali
 import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassify'
 import { partnershipEmailTitle } from '@/lib/partnershipEmailTitle'
 import { MEMBER_POOL, isMemberPost, memberCardsFirst, memberPostsFirst } from '@/lib/memberPosts'
-import { applyPartnershipModelFilter } from '@/lib/partnershipModelFilter'
+import { applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from '@/lib/partnershipModelFilter'
 import { getCrossSellSuggestion } from '@/lib/alertCrossSell'
 import { dedupeDigestSectionSamples } from '@/lib/alertDigestDedupe'
 import { withShareParam } from '@/lib/shareAlertLink'
@@ -131,7 +131,7 @@ export type AlertTarget =
        *  (see `avionicsClassify.ts`; `text[]` column, no cheap column filter). */
       avionics?: string[]
     }
-  | {
+  | (PartnershipAlertExtras & {
       type: 'partnership'
       make?: string
       /** Comma-joined multi-select, same exact-match OR semantics
@@ -148,7 +148,7 @@ export type AlertTarget =
        *  `resolvePartnershipWatch` instead of the generic
        *  `countNew`/`countRecentPartnershipPriceDrops` path. */
       listingId?: string
-    }
+    })
   | {
       type: 'seeker'
       make?: string
@@ -261,6 +261,7 @@ function resolveTarget(p: string, qs: string | undefined): AlertTarget | null {
       state: g('state')?.toUpperCase(),
       icao: g('airport')?.toUpperCase(),
       radius: numOrUndef(g('radius')),
+      ...parsePartnershipAlertExtras(params),
     }
   }
 
@@ -391,6 +392,7 @@ function resolveAircraftMakeModel(
 async function resolveIcaoList(
   target: Extract<AlertTarget, { type: 'partnership' }>
 ): Promise<string[] | undefined> {
+  if (target.icaos) return target.icaos
   if (!target.icao) return undefined
   if (target.radius && target.radius > 0) return getAirportsWithinRadius(target.icao, target.radius)
   return [target.icao]
@@ -663,7 +665,7 @@ async function countRecentPartnershipPriceDrops(
     .not('previous_buy_in_price', 'is', null)
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)
@@ -703,7 +705,7 @@ async function countNewPartnerships(
     .gte('created_at', since)
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)
@@ -1157,7 +1159,7 @@ export async function fetchNewPartnershipSamples(
     .order('created_at', { ascending: false })
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)
@@ -1192,7 +1194,7 @@ async function fetchPartnershipPriceDropSamples(
     .order('buy_in_price_changed_at', { ascending: false })
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  q = applyPartnershipModelFilter(q, target.model)
+  q = applyPartnershipAlertFilters(q, target)
   if (target.state) q = q.eq('state', target.state)
   const icaoList = await resolveIcaoList(target)
   if (icaoList) q = q.in('home_airport', icaoList)

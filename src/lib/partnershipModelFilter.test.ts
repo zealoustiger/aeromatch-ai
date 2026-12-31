@@ -9,7 +9,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parsePartnershipModelList, applyPartnershipModelFilter } from './partnershipModelFilter.ts'
+import {
+  parsePartnershipModelList,
+  applyPartnershipModelFilter,
+  applyPartnershipAlertFilters,
+  parsePartnershipAlertExtras,
+} from './partnershipModelFilter.ts'
 
 test('parsePartnershipModelList: undefined/empty → []', () => {
   assert.deepEqual(parsePartnershipModelList(undefined), [])
@@ -62,4 +67,34 @@ test('applyPartnershipModelFilter: multiple models → .in with the full list (O
   const { q, calls } = fakeQuery()
   applyPartnershipModelFilter(q, '172, 182')
   assert.deepEqual(calls, [{ method: 'in', args: ['model', ['172', '182']] }])
+})
+
+test('parsePartnershipAlertExtras: keeps every airport and the budget of a saved search', () => {
+  const params = new URLSearchParams('max_buyin=40000&airports=krhv%2CKSJC%2CKRHV&max_monthly=500&share_type=1/4')
+  assert.deepEqual(parsePartnershipAlertExtras(params), {
+    icaos: ['KRHV', 'KSJC'],
+    shareType: '1/4',
+    maxBuyIn: 40000,
+    maxMonthly: 500,
+  })
+})
+
+test('parsePartnershipAlertExtras: a plain search adds nothing', () => {
+  const extras = parsePartnershipAlertExtras(new URLSearchParams('state=CA&max_buyin='))
+  assert.deepEqual(Object.values(extras).filter((v) => v !== undefined), [])
+})
+
+test('applyPartnershipAlertFilters: applies share size and budget like the browse page', () => {
+  const calls: unknown[][] = []
+  const q: any = {
+    eq: (...a: unknown[]) => (calls.push(['eq', ...a]), q),
+    lte: (...a: unknown[]) => (calls.push(['lte', ...a]), q),
+  }
+  applyPartnershipAlertFilters(q, { model: '172', shareType: '1/4', maxBuyIn: 40000, maxMonthly: 500 })
+  assert.deepEqual(calls, [
+    ['eq', 'model', '172'],
+    ['eq', 'share_type', '1/4'],
+    ['lte', 'monthly_fixed', 500],
+    ['lte', 'buy_in_price', 40000],
+  ])
 })
