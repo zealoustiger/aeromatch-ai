@@ -48,3 +48,26 @@ test('the mailing address goes in both versions, escaped', () => {
   assert.equal(e.text, 'Hi\n\nClubHanger, 1 A & B St')
   assert.equal(withPostalAddress(e, ''), e)
 })
+
+test('"widen your search" is held for everyone, but an admin can still send themselves a copy', () => {
+  assert.equal(isEmailAllowed('zealoustiger@gmail.com', 'widen-suggestion'), false)
+  assert.equal(isEmailAllowed('zealoustiger@gmail.com', 'alert-digest'), true)
+  assert.equal(isEmailAllowed('zealoustiger@gmail.com', 'admin-preview-widen'), true)
+})
+
+test('the hold also applies once alerts are open to everyone, and lifts with its setting', async () => {
+  const saved = { ...process.env }
+  const load = async (env: Record<string, string>, tag: string) => {
+    Object.assign(process.env, env)
+    return (await import(`./email.ts?${tag}`)) as typeof import('./email.ts')
+  }
+  try {
+    const open = await load({ EMAIL_POSTAL_ADDRESS: '1 Main St' }, 'open')
+    assert.equal(open.isEmailAllowed('stranger@example.com', 'widen-suggestion'), false)
+    assert.equal(open.isEmailAllowed('stranger@example.com', 'match-alert'), true)
+    const lifted = await load({ EMAIL_POSTAL_ADDRESS: '1 Main St', EMAIL_HELD_TYPES: '' }, 'lifted')
+    assert.equal(lifted.isEmailAllowed('stranger@example.com', 'widen-suggestion'), true)
+  } finally {
+    process.env = saved
+  }
+})
