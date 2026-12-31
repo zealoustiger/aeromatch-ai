@@ -94,6 +94,8 @@ const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? OPERATOR_EMAIL)
 const ALLOWLIST_EXEMPT_TYPES = new Set([
   'alert-confirm',
   'email-change-confirm',
+  // Someone asked for this link to change or stop their own alerts.
+  'manage-link',
   'new-message',
   'seed-inquiry',
   'message-reminder',

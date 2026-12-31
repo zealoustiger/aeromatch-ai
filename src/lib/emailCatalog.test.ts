@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isEmailAllowed } from './email.ts'
 import { ADMIN_TEST_TYPES, EMAIL_CATALOG } from './emailCatalog.ts'
 
 const all = EMAIL_CATALOG.flatMap((g) => g.emails)
@@ -33,4 +34,10 @@ test('every email template is previewed on the admin Emails page', () => {
 
 test('keys are unique', () => {
   assert.equal(new Set(all.map((e) => e.key)).size, all.length)
+})
+
+test('the pause holds alerts, not emails people asked for', () => {
+  const allowed = (type: string) => isEmailAllowed('stranger@example.com', type)
+  for (const type of ['alert-confirm', 'email-change-confirm', 'manage-link']) assert.equal(allowed(type), true, type)
+  for (const type of ['alert-digest', 'match-alert', 'price-drop']) assert.equal(allowed(type), false, type)
 })
