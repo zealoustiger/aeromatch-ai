@@ -66,19 +66,18 @@ export type SendEmailResult =
   | { sent: true; id: string | null }
   | { sent: false; reason: 'no-key' | 'error' | 'suppressed'; detail?: string }
 
-// ── TEMPORARY ALERT PAUSE ────────────────────────────────────────────────────
-// Alert email is paused for everyone except the addresses below while the alert
-// templates and delivery logic are reworked. This gate sits in `sendEmail`, the
-// single chokepoint every app send goes through, so no route or cron can slip
-// past it — and since `scraper/send-alerts.mjs`'s send step was retired
-// (2026-08-27; it is now the send-free `scraper/sync-saved-searches.mjs`),
-// this really is the only gate there is. Nothing outside the app posts to
-// Resend any more, so this list no longer needs a duplicate anywhere.
+// ── WHO GETS ALERT EMAIL ─────────────────────────────────────────────────────
+// Alerts were paused for everyone but the operator from Aug 27 2026. Brian asked
+// on Dec 30 2026 to turn every email on. They open to everyone once
+// EMAIL_POSTAL_ADDRESS is set, because US law (CAN-SPAM) wants a mailing address
+// in them. Without it, only the operator gets them.
 //
-// TO RESUME: set EMAIL_ALLOWLIST to an empty string (or delete the default
-// below). An empty list means "no gate" — everybody gets mail again.
+// This gate sits in `sendEmail`, the single chokepoint every app send goes through.
+// TO PAUSE AGAIN: set EMAIL_ALLOWLIST to the addresses that may still get alerts.
+// An empty EMAIL_ALLOWLIST opens alerts to everyone whatever else is set.
+const POSTAL_ADDRESS = (process.env.EMAIL_POSTAL_ADDRESS ?? '').trim()
 const OPERATOR_EMAIL = 'zealoustiger@gmail.com'
-const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? OPERATOR_EMAIL)
+const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? (POSTAL_ADDRESS ? '' : OPERATOR_EMAIL))
   .split(',')
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean)
@@ -146,6 +145,20 @@ export function isEmailAllowed(to: string, emailType?: string): boolean {
   // An admin's own test copy, which only ever goes to that admin.
   if (emailType?.startsWith('admin-preview-') || emailType === 'admin-alert-digest-replay') return true
   return EMAIL_ALLOWLIST.includes(to.trim().toLowerCase())
+}
+
+/**
+ * Adds the mailing address under an email's footer. For alert mail only, which is
+ * the mail that carries an unsubscribe link; member messages don't need it.
+ */
+export function withPostalAddress<T extends { html: string; text?: string }>(email: T, address: string = POSTAL_ADDRESS): T {
+  if (!address) return email
+  const line = `<p class="ch-muted" style="max-width:480px;margin:0 auto;padding:0 24px 28px;font-size:12px;line-height:1.6;color:#a89f8e;">ClubHanger &middot; ${escapeHtml(address)}</p>`
+  return {
+    ...email,
+    html: email.html.replace(/<\/body>/i, () => `${line}\n  </body>`),
+    ...(email.text ? { text: `${email.text}\n\nClubHanger, ${address}` } : {}),
+  }
 }
 
 /**
@@ -301,13 +314,14 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   const listUnsubscribeHeaders = buildListUnsubscribeHeaders(input.unsubscribeUrl)
   const replyTo = input.replyTo || process.env.ALERTS_REPLY_TO || undefined
   const bcc = messageBcc(input.to, input.emailType)
+  const { html, text } = input.unsubscribeUrl ? withPostalAddress(input) : input
   const body = JSON.stringify({
     from: FROM,
     to: input.to,
     ...(bcc.length ? { bcc } : {}),
     subject: input.subject,
-    html: input.html,
-    ...(input.text ? { text: input.text } : {}),
+    html,
+    ...(text ? { text } : {}),
     ...(replyTo ? { reply_to: replyTo } : {}),
     ...(listUnsubscribeHeaders ? { headers: listUnsubscribeHeaders } : {}),
     ...(input.emailType ? { tags: [{ name: 'type', value: input.emailType }] } : {}),

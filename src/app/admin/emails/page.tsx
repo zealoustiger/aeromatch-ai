@@ -18,6 +18,7 @@ import {
   buildAdminCaptureSelfCheckFailureEmail,
   buildAdminDeliverabilityDnsFailureEmail,
   isEmailAllowed,
+  withPostalAddress,
   type AlertDigestSample,
 } from '@/lib/email'
 import { getAlertDigestPreview } from '@/lib/alertMatchCounts'
@@ -387,7 +388,7 @@ export default async function AdminEmailsPage() {
                 title={e.title}
                 when={e.when}
                 status={statuses[e.key]}
-                built={built[e.key] ?? null}
+                built={built[e.key] ? (/unsubscribe/i.test(built[e.key].html) ? withPostalAddress(built[e.key]) : built[e.key]) : null}
               />
             ))}
           </div>

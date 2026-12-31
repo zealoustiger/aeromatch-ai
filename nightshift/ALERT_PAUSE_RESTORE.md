@@ -1,5 +1,10 @@
 # Alert pause — restore snapshot (2026-08-27)
 
+**Update 2026-12-30:** Brian asked to turn every email on. Alerts open to everyone once
+`EMAIL_POSTAL_ADDRESS` is set in Vercel (the address then appears in every alert footer) and the
+site is redeployed. To pause again, set `EMAIL_ALLOWLIST` to the addresses that may still get
+alerts. `EMAIL_OPEN_TYPES` is only needed while paused. The rest of this file is history.
+
 Alert email was paused for everyone except zealoustiger@gmail.com. Two layers:
 
 1. **Code gate** (`EMAIL_ALLOWLIST` in `src/lib/email.ts` + `scraper/send-alerts.mjs`).
