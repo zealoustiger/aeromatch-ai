@@ -2282,7 +2282,8 @@ export function describeAircraftFilters(
   const hours = (n: number) => `${n.toLocaleString('en-US')} hours`
 
   // Lead with make/model; if neither, lead with the generic noun.
-  const lead = make ? [make, model].filter(Boolean).join(' ') : 'aircraft'
+  const subject = make ? [make, model].filter(Boolean).join(' ') : 'aircraft'
+  const lead = params.drops ? `price-reduced ${subject}` : subject
 
   const clauses: string[] = []
   if (stateName) clauses.push(`in ${stateName}`)
@@ -2311,7 +2312,7 @@ export function describeAircraftFilters(
   if (params.deal === 'good') clauses.push('good deals only')
 
   const hasMakeOrModel = Boolean(make || model)
-  if (!hasMakeOrModel && clauses.length === 0) return 'general aviation'
+  if (!hasMakeOrModel && clauses.length === 0 && !params.drops) return 'general aviation'
 
   return [lead, ...clauses].join(' ')
 }

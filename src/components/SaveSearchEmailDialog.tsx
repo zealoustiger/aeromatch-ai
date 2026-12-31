@@ -39,6 +39,7 @@ export default function SaveSearchEmailDialog({ name, context, sourcePath, signI
   const [bounced, setBounced] = useState(false)
   const [resendMsg, setResendMsg] = useState('')
   const suggestion = suggestEmailFix(email)
+  const dropsOnly = new URLSearchParams(sourcePath.split('?')[1]).has('drops')
   const provider = getEmailProviderLink(email)
 
   useEffect(() => {
@@ -116,7 +117,9 @@ export default function SaveSearchEmailDialog({ name, context, sourcePath, signI
             </h2>
             <p className="mt-2 text-sm font-medium text-slate-800">{name}</p>
             <p className="mt-1 text-sm text-slate-600">
-              We&rsquo;ll email you when new listings match, at most once a week. No account needed.
+              {dropsOnly
+                ? 'We’ll email you when a match drops in price, at most once a week. No account needed.'
+                : 'We’ll email you when new listings match, at most once a week. No account needed.'}
             </p>
             <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-2">
               <label htmlFor={`${id}-email`} className="sr-only">

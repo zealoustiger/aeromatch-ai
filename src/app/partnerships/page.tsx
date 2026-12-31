@@ -137,7 +137,7 @@ export default async function PartnershipsPage({
   const alertContext =
     [[alertMake, alertModel].filter(Boolean).join(' '), alertLocationClause].filter(Boolean).join(' ') || undefined
   const alertQuery = new URLSearchParams(
-    (['make', 'model', 'state', 'airport'] as const)
+    (['make', 'model', 'state', 'airport', 'airports', 'radius', 'share_type', 'max_monthly', 'max_buyin'] as const)
       .filter((k) => params[k])
       .map((k) => [k, params[k] as string])
   ).toString()

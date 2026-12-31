@@ -400,6 +400,16 @@ function labelForHiddenParam(key: string, value: string): string | null {
       const labels = AVIONICS_FILTER_OPTIONS.filter((o) => cats.includes(o.key)).map((o) => o.label.toLowerCase())
       return labels.length ? `with ${labels.join(' or ')}` : null
     }
+    case 'drops':
+      return 'price drops only'
+    case 'rating':
+      return `rated ${trimmed.split(',').join(' or ')}`
+    case 'min_hours': {
+      const n = positiveInt(trimmed)
+      return n ? `${n.toLocaleString('en-US')}+ hours` : null
+    }
+    case 'share_type':
+      return `share type ${trimmed.replace('_', ' ')}`
     // Partnership alerts can carry a model filter (see partnershipModelFilter.ts) that
     // this edit form doesn't expose (only aircraft/seeker targets show a Model field).
     case 'model':

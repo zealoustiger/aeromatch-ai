@@ -5,6 +5,7 @@ import { matchesModelFilter } from './seekerModelFilter'
 import { parseGradeFilter, gradeQueryPlan, type Grade } from './listingQuality'
 import { parseAvionicsFilter, fetchAvionicsMatchIds, avionicsMatch } from './avionicsClassify'
 import { applyModelFilter, applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from './partnershipModelFilter'
+import { applySeekerAlertFilters, parseSeekerAlertExtras, type SeekerAlertExtras } from './seekerAlertFilters'
 import { getAirportsWithinRadius } from './airports'
 import { pickRealPhoto, getPlaceholderPhoto } from './aircraftPhotos'
 import { formatShareType, formatPriceK } from './utils'
@@ -49,6 +50,8 @@ import {
 type AlertTarget =
   | {
       type: 'aircraft'
+      /** The page's "Price drops only" filter. */
+      dropsOnly?: boolean
       make?: string
       model?: string
       modelPattern?: string
@@ -92,7 +95,7 @@ type AlertTarget =
       icao?: string
       radius?: number
     })
-  | {
+  | (SeekerAlertExtras & {
       type: 'seeker'
       make?: string
       model?: string
@@ -102,7 +105,7 @@ type AlertTarget =
        *  `icaos` field (`route.ts`). */
       icaos?: string[]
       radius?: number
-    }
+    })
   /** Bare `/` — mirrors the cron parser's `'all'` target (see its header
    *  comment): aircraft ∪ partnerships, no seekers. */
   | { type: 'all' }
@@ -124,6 +127,7 @@ function parseSourcePath(raw: string | null): AlertTarget | null {
       return {
         type: 'aircraft',
         make: g('make'),
+        dropsOnly: !!g('drops'),
         model: g('model'),
         modelLike: g('model_like'),
         state: g('state')?.toUpperCase(),
@@ -154,6 +158,7 @@ function parseSourcePath(raw: string | null): AlertTarget | null {
         state: g('state')?.toUpperCase(),
         icaos,
         radius: numOrUndef(g('radius')),
+        ...parseSeekerAlertExtras(params),
       }
     }
     return {
@@ -266,19 +271,30 @@ async function resolveAircraftAirportState(
   return data?.state ?? null
 }
 
+type PricedRow = { asking_price: number | null; previous_price?: number | null }
+
+/** The same test `/aircraft`'s "Price drops only" filter uses. */
+const isPriceBelowPrevious = (r: PricedRow) =>
+  r.previous_price != null && r.asking_price != null && r.asking_price < r.previous_price
+
 async function countActiveAircraft(
   supabase: ReturnType<typeof createAdminClient>,
   target: Extract<AlertTarget, { type: 'aircraft' }>,
   excludeId?: string,
   since?: string
 ): Promise<number> {
-  let q = supabase
-    .from('aircraft_for_sale')
-    .select('id', { count: 'exact', head: true })
+  // "Price drops only" compares two columns, which a count query can't, so those rows
+  // are fetched and narrowed below.
+  const table = supabase.from('aircraft_for_sale')
+  let q: any = (
+    target.dropsOnly
+      ? table.select('asking_price, previous_price').not('price_changed_at', 'is', null)
+      : table.select('id', { count: 'exact', head: true })
+  )
     .eq('status', 'active')
     .gte('asking_price', PARTS_PRICE_FLOOR)
 
-  if (since) q = q.gte('first_seen_at', since)
+  if (since) q = q.gte(target.dropsOnly ? 'price_changed_at' : 'first_seen_at', since)
   if (target.make) q = q.ilike('make', `%${target.make}%`)
   q = applyModelFilter(q, target.model)
   if (target.modelPattern) q = q.ilike('model', target.modelPattern)
@@ -310,8 +326,9 @@ async function countActiveAircraft(
     q = q.in('id', ids)
   }
 
-  const { count, error } = await q
+  const { data, count, error } = await q
   if (error) throw new Error(error.message)
+  if (target.dropsOnly) return ((data ?? []) as PricedRow[]).filter(isPriceBelowPrevious).length
   return count ?? 0
 }
 
@@ -376,8 +393,7 @@ async function countActiveSeekers(
   let q = supabase.from('partnership_seekers').select('id, preferred_models').eq('status', 'active')
 
   if (since) q = q.gte('created_at', since)
-  if (target.make) q = q.overlaps('preferred_makes', [target.make])
-  if (target.state) q = q.eq('state', target.state)
+  q = applySeekerAlertFilters(q, target)
   // One or many ICAOs (radius-expanded when exactly one) — matches
   // home_airport OR additional_airports, same OR semantics as the digest
   // cron's countNewSeekers / seekersQuery.ts's getSeekers(). additional_airports
@@ -397,8 +413,7 @@ async function countActiveSeekers(
       .eq('status', 'active')
       .in('home_airport', icaoList)
     if (since) retry = retry.gte('created_at', since)
-    if (target.make) retry = retry.overlaps('preferred_makes', [target.make])
-    if (target.state) retry = retry.eq('state', target.state)
+    retry = applySeekerAlertFilters(retry, target)
     ;({ data, error } = await retry)
   }
 
@@ -668,6 +683,7 @@ type AircraftPreviewRow = {
   model: string | null
   year: number | null
   asking_price: number | null
+  previous_price: number | null
   images: string[] | null
   location: string | null
   ttaf: number | null
@@ -682,7 +698,7 @@ async function previewAircraft(
 ): Promise<AlertDigestPreview> {
   let q = supabase
     .from('aircraft_for_sale')
-    .select('id, make, model, year, asking_price, images, location, ttaf, poster_id, first_seen_at', { count: 'exact' })
+    .select('id, make, model, year, asking_price, previous_price, images, location, ttaf, poster_id, first_seen_at', { count: 'exact' })
     .eq('status', 'active')
     .gte('asking_price', PARTS_PRICE_FLOOR)
 
@@ -716,13 +732,17 @@ async function previewAircraft(
     q = q.in('id', ids)
   }
 
+  if (target.dropsOnly) q = q.not('price_changed_at', 'is', null)
+
   // Members' posts sort ahead of nulls in the query, then by date below.
-  const { data, count, error } = await q
-    .order('poster_id', { ascending: true, nullsFirst: false })
-    .order('first_seen_at', { ascending: false })
-    .limit(Math.max(limit, MEMBER_POOL))
+  q = q.order('poster_id', { ascending: true, nullsFirst: false }).order('first_seen_at', { ascending: false })
+  if (!target.dropsOnly) q = q.limit(Math.max(limit, MEMBER_POOL))
+  const { data, count: total, error } = await q
   if (error) throw new Error(error.message)
-  const samples = memberPostsFirst((data ?? []) as AircraftPreviewRow[], (r) => r.first_seen_at).slice(0, limit).map((row) => {
+  let rows = (data ?? []) as AircraftPreviewRow[]
+  if (target.dropsOnly) rows = rows.filter(isPriceBelowPrevious)
+  const count = target.dropsOnly ? rows.length : total
+  const samples = memberPostsFirst(rows, (r) => r.first_seen_at).slice(0, limit).map((row) => {
     const realPhoto = pickRealPhoto(row.images)
     return {
       title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Aircraft',
@@ -732,6 +752,7 @@ async function previewAircraft(
       ttaf: row.ttaf,
       location: row.location,
       price: row.asking_price,
+      ...(target.dropsOnly ? { previousPrice: row.previous_price } : {}),
       url: `${SITE_URL}/aircraft/listing/${row.id}`,
       memberPost: isMemberPost(row),
     }
@@ -822,8 +843,7 @@ async function previewSeekers(
     .eq('status', 'active')
     .order('created_at', { ascending: false })
 
-  if (target.make) q = q.overlaps('preferred_makes', [target.make])
-  if (target.state) q = q.eq('state', target.state)
+  q = applySeekerAlertFilters(q, target)
   const icaoList = await resolveSeekerIcaoList(target)
   if (icaoList && icaoList.length > 0) {
     const list = icaoList.join(',')
@@ -838,8 +858,7 @@ async function previewSeekers(
       .eq('status', 'active')
       .order('created_at', { ascending: false })
       .in('home_airport', icaoList)
-    if (target.make) retry = retry.overlaps('preferred_makes', [target.make])
-    if (target.state) retry = retry.eq('state', target.state)
+    retry = applySeekerAlertFilters(retry, target)
     ;({ data, error } = await retry)
   }
   if (error) throw new Error(error.message)
