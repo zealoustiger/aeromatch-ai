@@ -2,6 +2,8 @@ import { NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { sendEmail, buildAlertDigestEmail, isTerminalSendOutcome, type AlertDigestSample } from '@/lib/email'
 import { SITE_URL } from '@/lib/seo'
+import { digestWindowStart } from '@/lib/alertFrequency'
+import { memberCardsFirst } from '@/lib/memberPosts'
 import { SendPacer } from '@/lib/alertSendPacing'
 import { rehostSamplePhotos } from '@/lib/emailPhotoCache'
 import { getPlaceholderPhoto } from '@/lib/aircraftPhotos'
@@ -26,7 +28,8 @@ export const maxDuration = 60
  *
  * The daily `alert-digest` cron sends at most once a day, gated per-alert by
  * elapsed days — too slow for a buyer who wants to be first to a fresh listing.
- * This route runs on a much tighter cadence (`vercel.json`: every ~15 min) and
+ * This route was built for a ~15 min cadence but `vercel.json` runs it once a
+ * day (the plan allows daily crons only), so its copy must say so. It
  * handles ONLY `frequency='instant'` alerts: for each, it counts new listings
  * since the alert's own `last_digest_at` watermark (reusing the daily digest's
  * exact `parseSourcePath`/`countNew`/sample fetchers + `buildAlertDigestEmail`),
@@ -161,7 +164,7 @@ export async function GET(req: NextRequest) {
     // muting new-listing matching entirely, same as the daily digest.
     const newListingOptOut =
       (target.type === 'aircraft' || target.type === 'partnership') && (alert.new_listing_opt_out ?? false)
-    const since = alert.last_digest_at ?? alert.created_at ?? nowIso
+    const since = digestWindowStart(alert.last_digest_at ?? alert.created_at, 'instant', nowIso)
     const newCount = newListingOptOut ? 0 : await countNew(supabase, target, since)
     if (newCount === 0) {
       skipped++
@@ -176,7 +179,7 @@ export async function GET(req: NextRequest) {
           : target.type === 'seeker'
             ? await fetchNewSeekerSamples(supabase, target, since)
             : await (async () => {
-                // `all` (site-wide capture) → aircraft first, top up with partnerships.
+                // `all` (site-wide capture) → members' posts lead, then aircraft, then partnerships.
                 const aircraftSamples = await fetchNewAircraftSamples(
                   supabase,
                   { type: 'aircraft' },
@@ -184,14 +187,8 @@ export async function GET(req: NextRequest) {
                   MAX_DIGEST_SAMPLES,
                   getFamilyPriceMap
                 )
-                if (aircraftSamples.length >= MAX_DIGEST_SAMPLES) return aircraftSamples
-                const partnershipSamples = await fetchNewPartnershipSamples(
-                  supabase,
-                  { type: 'partnership' },
-                  since,
-                  MAX_DIGEST_SAMPLES - aircraftSamples.length
-                )
-                return [...aircraftSamples, ...partnershipSamples]
+                const partnershipSamples = await fetchNewPartnershipSamples(supabase, { type: 'partnership' }, since)
+                return memberCardsFirst([...aircraftSamples, ...partnershipSamples]).slice(0, MAX_DIGEST_SAMPLES)
               })()
 
     const samplesWithWatch = await rehostSamplePhotos(
@@ -218,9 +215,9 @@ export async function GET(req: NextRequest) {
       manageUrl,
       unsubscribeUrl,
       frequencyUrl,
-      frequencyTarget: 'weekly',
-      // Honest cadence framing — this is a ~15-min sweep, not a weekly roundup.
-      periodLabel: 'just now',
+      frequencyTarget: 'daily',
+      // This route runs once a day (vercel.json), so never claim "just now".
+      periodLabel: 'since yesterday',
     })
 
     const gate = await pacer.send(() =>
@@ -233,7 +230,8 @@ export async function GET(req: NextRequest) {
       await markDigestSent(
         supabase,
         [{ id: alert.id, digest_sends_count: alert.digest_sends_count }],
-        new Date().toISOString()
+        new Date().toISOString(),
+        gate.value.sent
       )
       sent++
     }

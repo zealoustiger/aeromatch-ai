@@ -5,25 +5,30 @@ import Link from 'next/link'
 import { CheckCircle2, ArrowRight } from 'lucide-react'
 import { subscribeToAlerts } from '@/app/actions'
 import { track } from '@/lib/analytics'
+import { STATE_NAMES } from '@/lib/seo'
 import { addLocalSubscription, isLocallySubscribed, setLocalEmail } from '@/lib/alertLocalSubscriptions'
 
 interface Props {
   visitorState: string | null
   seekerCount: number
-  sourcePath: string
 }
 
-export default function PartnershipLaunchBanner({ visitorState, seekerCount, sourcePath }: Props) {
+export default function PartnershipLaunchBanner({ visitorState, seekerCount }: Props) {
   const [email, setEmail] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [pending, setPending] = useState(false)
   const [locallySubscribed, setLocallySubscribed] = useState(false)
 
-  const area = visitorState || 'your area'
-  const context = visitorState
-    ? `partnership near ${area}`
-    : 'aircraft partnership'
+  // `visitorState` is an IP region code, which outside the US isn't a state.
+  const stateCode = visitorState?.toUpperCase() ?? ''
+  const stateName = STATE_NAMES[stateCode]
+  const area = stateName ?? 'your area'
+  // The alert must search what the label promises. This banner used to save the
+  // page it sat on: `/partnerships` matched every state under a one-state label,
+  // and a listing page's path matched nothing, so those alerts never sent.
+  const context = stateName ? `partnerships in ${stateName}` : 'aircraft partnerships'
+  const sourcePath = stateName ? `/partnerships?state=${stateCode}` : '/partnerships'
 
   useEffect(() => {
     setLocallySubscribed(isLocallySubscribed(sourcePath))

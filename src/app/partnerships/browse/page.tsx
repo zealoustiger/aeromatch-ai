@@ -141,7 +141,6 @@ export default async function PartnershipsBrowsePage() {
         <PartnershipLaunchBanner
           visitorState={visitorRegion}
           seekerCount={seekerCount}
-          sourcePath="/partnerships/browse"
         />
 
         {/* ---- By make ---- */}

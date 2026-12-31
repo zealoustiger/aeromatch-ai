@@ -3788,7 +3788,7 @@ export async function relistListing(
   revalidatePath('/listings')
 }
 
-// Pause/resume the weekly `match-alert-digest` email for one partnership/seeker
+// Pause/resume the daily `match-alert-digest` email for one partnership/seeker
 // listing. Same ownership shape as deactivateListing/relistListing (session-based,
 // `poster_id`-scoped) — the cron only ever emails partnerships/seekers, never
 // aircraft-for-sale, so this action doesn't take an 'aircraft' type. Fail-soft
@@ -3804,14 +3804,23 @@ export async function updateMatchAlertOptOut(
   if (!user) return { error: 'Not authenticated' }
 
   const table = type === 'partnership' ? 'partnerships' : 'partnership_seekers'
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from(table)
     .update({ match_alert_opt_out: optOut })
     .eq('id', id)
     .eq('poster_id', user.id)
+    .select('contact_email')
 
   if (error && error.message?.includes('match_alert_opt_out')) return { ok: true }
   if (error) return { error: 'Failed to update alert setting.' }
+
+  // "Stop match emails" in an email turns them off for the address, so turning
+  // one post back on has to lift that too. Only for the member's own address:
+  // a post can name someone else's.
+  const email = updated?.[0]?.contact_email?.trim().toLowerCase()
+  if (!optOut && email && email === user.email?.toLowerCase()) {
+    await createAdminClient().from('match_email_prefs').update({ opted_out_at: null }).eq('email', email)
+  }
 
   revalidatePath('/listings')
   return { ok: true }

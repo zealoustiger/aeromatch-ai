@@ -28,7 +28,7 @@ import { getStateBySlug, getMakeBySlug, getMakeModel, SEO_MAKE_MODELS } from '@/
 import { SITE_URL } from '@/lib/seo'
 import { matchesModelFilter } from '@/lib/seekerModelFilter'
 import { hasRecentPriceDrop, isMeaningfulPriceDrop } from '@/lib/priceDrops'
-import { intervalDaysFor, isDigestDue, normalizeFrequency, shouldOfferDailyUpgrade } from '@/lib/alertFrequency'
+import { digestWindowStart, intervalDaysFor, isDigestDue, normalizeFrequency, shouldOfferDailyUpgrade } from '@/lib/alertFrequency'
 import { pickRealPhoto, getPlaceholderPhoto } from '@/lib/aircraftPhotos'
 import { rehostSamplePhotos } from '@/lib/emailPhotoCache'
 import { formatShareType } from '@/lib/utils'
@@ -37,6 +37,8 @@ import { filterToGoodDeals, compVsMarket, buildFamilyPriceMap } from '@/lib/airc
 import { rankSamplesByDealQuality } from '@/lib/dealRanking'
 import { parseGradeFilter, gradeQueryPlan, type Grade } from '@/lib/listingQuality'
 import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassify'
+import { partnershipEmailTitle } from '@/lib/partnershipEmailTitle'
+import { MEMBER_POOL, isMemberPost, memberCardsFirst, memberPostsFirst } from '@/lib/memberPosts'
 import { applyPartnershipModelFilter } from '@/lib/partnershipModelFilter'
 import { getCrossSellSuggestion } from '@/lib/alertCrossSell'
 import { dedupeDigestSectionSamples } from '@/lib/alertDigestDedupe'
@@ -791,7 +793,7 @@ export async function countNew(
  *  `smoh` is also what `filterToGoodDeals` needs, which is why the deal-only
  *  and ordinary selects no longer differ. */
 const AIRCRAFT_CARD_COLS =
-  'id, make, model, year, asking_price, images, location, ttaf, smoh, engine_type, damage_history, registration, price_text'
+  'id, make, model, year, asking_price, images, location, ttaf, smoh, engine_type, damage_history, registration, price_text, poster_id, first_seen_at'
 
 type AircraftSampleRow = {
   id: string
@@ -808,6 +810,8 @@ type AircraftSampleRow = {
   damage_history?: boolean | null
   registration?: string | null
   price_text?: string | null
+  poster_id?: string | null
+  first_seen_at?: string | null
 }
 
 function toDigestSample(
@@ -846,6 +850,7 @@ function toDigestSample(
     url: `${SITE_URL}/aircraft/listing/${row.id}`,
     id: row.id,
     type: 'aircraft',
+    memberPost: isMemberPost(row),
   }
 }
 
@@ -955,8 +960,9 @@ export async function fetchNewAircraftSamples(
     .eq('status', 'active')
     .gte('asking_price', PARTS_PRICE_FLOOR)
     .gte('first_seen_at', since)
+    .order('poster_id', { ascending: true, nullsFirst: false })
     .order('first_seen_at', { ascending: false })
-    .limit(target.dealOnly ? 200 : limit)
+    .limit(target.dealOnly ? 200 : MEMBER_POOL)
 
   q = applyAircraftFilters(q, target)
   if (target.avionics && target.avionics.length > 0) {
@@ -971,7 +977,11 @@ export async function fetchNewAircraftSamples(
     return []
   }
   const rows = (data ?? []) as AircraftSampleRow[]
-  const narrowed = target.dealOnly ? await filterToGoodDeals(supabase, rows as any[]) : rows
+  const matching = target.dealOnly ? await filterToGoodDeals(supabase, rows as any[]) : rows
+  // Members' own posts take the cards first; the newest others fill the rest.
+  const byMember = memberPostsFirst(matching as AircraftSampleRow[], (r) => r.first_seen_at)
+  // A deal-only alert still ranks every good deal, not just the newest few.
+  const narrowed = target.dealOnly ? byMember : byMember.slice(0, limit)
   const familyPriceMap = getFamilyPriceMap ? await getFamilyPriceMap() : null
   // Lead with the biggest honest below-market deal rather than always
   // whatever listed most recently — pure re-sort of the already-fetched
@@ -979,7 +989,7 @@ export async function fetchNewAircraftSamples(
   const ranked = familyPriceMap
     ? rankSamplesByDealQuality(narrowed as AircraftSampleRow[], (row) => compVsMarket(row, familyPriceMap))
     : (narrowed as AircraftSampleRow[])
-  return ranked.slice(0, limit).map((row) => toDigestSample(row, undefined, familyPriceMap))
+  return memberCardsFirst(ranked.map((row) => toDigestSample(row, undefined, familyPriceMap))).slice(0, limit)
 }
 
 /** Up to `limit` real aircraft matching `target` whose most recent price
@@ -1024,7 +1034,7 @@ async function fetchAircraftPriceDropSamples(
   }
   const dropped = (data ?? []).filter((r) => hasRecentPriceDrop(r, since) && isMeaningfulPriceDrop(r))
   const narrowed = target.dealOnly ? await filterToGoodDeals(supabase, dropped as any[]) : dropped
-  return (narrowed as Row[]).slice(0, limit).map((row) => toDigestSample(row, row.previous_price))
+  return memberPostsFirst(narrowed as Row[], (r) => r.price_changed_at).slice(0, limit).map((row) => toDigestSample(row, row.previous_price))
 }
 
 type ListingWatchResult =
@@ -1081,6 +1091,7 @@ async function resolveListingWatch(
 
 type PartnershipSampleRow = {
   id: string
+  title?: string | null
   make: string | null
   model: string | null
   year: number | null
@@ -1091,6 +1102,10 @@ type PartnershipSampleRow = {
   city: string | null
   state: string | null
   registration?: string | null
+  created_at?: string | null
+  poster_id?: string | null
+  source_url?: string | null
+  contact_email?: string | null
 }
 
 function toPartnershipDigestSample(
@@ -1100,13 +1115,14 @@ function toPartnershipDigestSample(
 ): AlertDigestSample {
   const realPhoto = pickRealPhoto(row.images)
   return {
-    title: [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Partnership',
+    title: partnershipEmailTitle(row),
     photoUrl: realPhoto ?? getPlaceholderPhoto(row.make ?? ''),
     isPlaceholder: !realPhoto,
     make: row.make,
     year: row.year,
     ttaf: null,
-    shareType: row.share_type ? formatShareType(row.share_type) : null,
+    // "Other" tells a reader nothing, so the card leaves it out.
+    shareType: row.share_type && row.share_type !== 'other' ? formatShareType(row.share_type) : null,
     registration: row.registration ?? null,
     location: row.city && row.state ? `${row.city}, ${row.state}` : row.home_airport,
     price: row.buy_in_price,
@@ -1120,6 +1136,7 @@ function toPartnershipDigestSample(
     url: `${SITE_URL}/partnerships/${row.id}`,
     id: row.id,
     type: 'partnership',
+    memberPost: isMemberPost(row),
   }
 }
 
@@ -1134,11 +1151,10 @@ export async function fetchNewPartnershipSamples(
 ): Promise<AlertDigestSample[]> {
   let q = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration')
+    .select('id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration, created_at, poster_id, source_url, contact_email')
     .eq('status', 'active')
     .gte('created_at', since)
     .order('created_at', { ascending: false })
-    .limit(limit)
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
   q = applyPartnershipModelFilter(q, target.model)
@@ -1151,7 +1167,7 @@ export async function fetchNewPartnershipSamples(
     console.error('[alert-digest] new-partnership sample error:', error.message)
     return []
   }
-  const rows = (data ?? []) as PartnershipSampleRow[]
+  const rows = memberPostsFirst((data ?? []) as PartnershipSampleRow[], (r) => r.created_at).slice(0, limit)
   const distances = target.icao ? await resolveRowDistances(target.icao, rows.map((r) => r.home_airport)) : {}
   return rows.map((row) => toPartnershipDigestSample(row, undefined, distanceFor(target.icao, row.home_airport, distances)))
 }
@@ -1169,7 +1185,7 @@ async function fetchPartnershipPriceDropSamples(
 ): Promise<AlertDigestSample[]> {
   let q: any = supabase
     .from('partnerships')
-    .select('id, make, model, year, buy_in_price, previous_buy_in_price, share_type, images, home_airport, city, state, registration, buy_in_price_changed_at')
+    .select('id, title, make, model, year, buy_in_price, previous_buy_in_price, share_type, images, home_airport, city, state, registration, buy_in_price_changed_at, poster_id, source_url, contact_email')
     .eq('status', 'active')
     .gte('buy_in_price_changed_at', since)
     .not('previous_buy_in_price', 'is', null)
@@ -1193,7 +1209,7 @@ async function fetchPartnershipPriceDropSamples(
     console.error('[alert-digest] partnership price-drop sample error:', error.message)
     return []
   }
-  const dropped = (data ?? [])
+  const dropped = memberPostsFirst(data ?? [], (r) => r.buy_in_price_changed_at)
     .filter((r) => {
       const drop = { previous_price: r.previous_buy_in_price, asking_price: r.buy_in_price, price_changed_at: r.buy_in_price_changed_at }
       return hasRecentPriceDrop(drop, since) && isMeaningfulPriceDrop(drop)
@@ -1230,8 +1246,8 @@ async function resolvePartnershipWatch(
   targetPrice?: number | null
 ): Promise<ListingWatchResult> {
   const fullCols =
-    'id, make, model, year, buy_in_price, previous_buy_in_price, buy_in_price_changed_at, share_type, images, home_airport, city, state, registration, status'
-  const baseCols = 'id, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration, status'
+    'id, title, make, model, year, buy_in_price, previous_buy_in_price, buy_in_price_changed_at, share_type, images, home_airport, city, state, registration, status'
+  const baseCols = 'id, title, make, model, year, buy_in_price, share_type, images, home_airport, city, state, registration, status'
 
   type Row = PartnershipSampleRow & {
     status: string | null
@@ -1285,6 +1301,9 @@ type SeekerSampleRow = {
   home_airport: string | null
   city: string | null
   state: string | null
+  created_at?: string | null
+  poster_id?: string | null
+  contact_email?: string | null
 }
 
 function toSeekerDigestSample(
@@ -1309,10 +1328,11 @@ function toSeekerDigestSample(
     url: `${SITE_URL}/partnerships/seeking/${row.id}`,
     id: row.id,
     type: 'seeker',
+    memberPost: isMemberPost(row),
   }
 }
 
-const SEEKER_SAMPLE_COLS = 'id, title, preferred_makes, preferred_models, home_airport, city, state, created_at'
+const SEEKER_SAMPLE_COLS = 'id, title, preferred_makes, preferred_models, home_airport, city, state, created_at, poster_id, contact_email'
 
 /** Up to `limit` real, newly-posted seekers matching `target` since `since`,
  *  for the digest email's preview cards. Mirrors `countNewSeekers`'s filters
@@ -1367,7 +1387,7 @@ export async function fetchNewSeekerSamples(
     const wanted = target.model.split(',').map((m) => m.trim()).filter(Boolean)
     rows = rows.filter((r) => matchesModelFilter(r.preferred_models, wanted))
   }
-  const sliced = rows.slice(0, limit)
+  const sliced = memberPostsFirst(rows, (r) => r.created_at).slice(0, limit)
   // Only one unambiguous searched airport gets a distance line — a
   // multi-airport search has no single "from" field to measure against
   // (same restriction `resolveSeekerIcaoList` already enforces on radius).
@@ -1518,13 +1538,15 @@ async function sendStrandedPendingReminders(
 export async function markDigestSent(
   supabase: ReturnType<typeof createAdminClient>,
   rows: { id: string; digest_sends_count?: number }[],
-  nowIso: string
+  nowIso: string,
+  /** False when the alert pause held the email: the window still advances, but
+   *  a held email must not count as one the subscriber received and ignored
+   *  (`getDormantSubscribers` would write to them saying so). */
+  delivered = true
 ): Promise<void> {
   for (const row of rows) {
-    const payload: Record<string, unknown> = {
-      last_digest_at: nowIso,
-      digest_sends_count: (row.digest_sends_count ?? 0) + 1,
-    }
+    const payload: Record<string, unknown> = { last_digest_at: nowIso }
+    if (delivered) payload.digest_sends_count = (row.digest_sends_count ?? 0) + 1
     let { error } = await supabase.from('alerts').update(payload).eq('id', row.id)
     if (error?.message?.includes('digest_sends_count')) {
       delete payload.digest_sends_count
@@ -2112,8 +2134,10 @@ export async function GET(req: NextRequest) {
       await resolveAircraftAirportState(supabase, target)
     }
 
-    // "Since when?" — use last_digest_at if present; else the signup date.
-    const since = alert.last_digest_at ?? alert.created_at ?? minWindowStart
+    // "Since when?" — last_digest_at if present, else the signup date, but never
+    // further back than one cadence plus a week (see digestWindowStart), so an
+    // alert that sat paused for months can't mail its whole back catalogue.
+    const since = digestWindowStart(alert.last_digest_at ?? alert.created_at, frequency, nowIso)
 
     if (target.type === 'aircraft' && target.listingId) {
       const watch = await resolveListingWatch(supabase, target.listingId, since, alert.target_price)
@@ -2193,20 +2217,13 @@ export async function GET(req: NextRequest) {
             : await fetchPartnershipPriceDropSamples(supabase, target, since)
           : target.type === 'all'
             ? await (async () => {
-                // Fill from aircraft first, top up with partnerships only if
-                // needed — avoids a wasted query once aircraft alone fills
-                // the digest's sample cap.
+                // Members' own posts lead whichever kind they are; aircraft
+                // fill the rest, then partnerships.
                 const aircraftFetch = newCount > 0 ? fetchNewAircraftSamples : fetchAircraftPriceDropSamples
                 const partnershipFetch = newCount > 0 ? fetchNewPartnershipSamples : fetchPartnershipPriceDropSamples
                 const aircraftSamples = await aircraftFetch(supabase, { type: 'aircraft' }, since, MAX_DIGEST_SAMPLES, getFamilyPriceMap)
-                if (aircraftSamples.length >= MAX_DIGEST_SAMPLES) return aircraftSamples
-                const partnershipSamples = await partnershipFetch(
-                  supabase,
-                  { type: 'partnership' },
-                  since,
-                  MAX_DIGEST_SAMPLES - aircraftSamples.length
-                )
-                return [...aircraftSamples, ...partnershipSamples]
+                const partnershipSamples = await partnershipFetch(supabase, { type: 'partnership' }, since)
+                return memberCardsFirst([...aircraftSamples, ...partnershipSamples]).slice(0, MAX_DIGEST_SAMPLES)
               })()
             : newCount > 0
               ? await fetchNewSeekerSamples(supabase, target, since)
@@ -2378,7 +2395,7 @@ export async function GET(req: NextRequest) {
 
       if (gate.attempted && (isTerminalSendOutcome(gate.value))) {
         // Update last_digest_at (+ digest_sends_count) so we don't re-send for the same window.
-        await markDigestSent(supabase, [{ id: alert.id, digest_sends_count: alert.digest_sends_count }], new Date().toISOString())
+        await markDigestSent(supabase, [{ id: alert.id, digest_sends_count: alert.digest_sends_count }], new Date().toISOString(), gate.value.sent)
         sent++
         emailsSent++
       }
@@ -2474,7 +2491,8 @@ export async function GET(req: NextRequest) {
       await markDigestSent(
         supabase,
         group.map((p) => ({ id: p.alert.id, digest_sends_count: p.alert.digest_sends_count })),
-        nowStamp
+        nowStamp,
+        gate.value.sent
       )
       sent += group.length
       emailsSent++

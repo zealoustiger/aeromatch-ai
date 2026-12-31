@@ -94,9 +94,14 @@ const EMAIL_ALLOWLIST = (process.env.EMAIL_ALLOWLIST ?? OPERATOR_EMAIL)
 const ALLOWLIST_EXEMPT_TYPES = new Set([
   'alert-confirm',
   'email-change-confirm',
+  // Someone asked for this link to change or stop their own alerts.
+  'manage-link',
   'new-message',
   'seed-inquiry',
   'message-reminder',
+  // Opens one kind of alert to everyone without lifting the pause on the rest,
+  // e.g. EMAIL_OPEN_TYPES=match-alert.
+  ...(process.env.EMAIL_OPEN_TYPES ?? '').split(',').map((t) => t.trim()).filter(Boolean),
 ])
 
 /**
@@ -138,6 +143,8 @@ export function messageBcc(
 export function isEmailAllowed(to: string, emailType?: string): boolean {
   if (EMAIL_ALLOWLIST.length === 0) return true // gate lifted
   if (emailType && ALLOWLIST_EXEMPT_TYPES.has(emailType)) return true
+  // An admin's own test copy, which only ever goes to that admin.
+  if (emailType?.startsWith('admin-preview-') || emailType === 'admin-alert-digest-replay') return true
   return EMAIL_ALLOWLIST.includes(to.trim().toLowerCase())
 }
 
@@ -360,9 +367,15 @@ export function buildAlertConfirmEmail(opts: {
   unsubscribeUrl: string
   preview?: { count: number; samples: AlertDigestSample[] } | null
 }): { subject: string; html: string; text: string } {
-  const thing = (opts.context || '').trim()
-  const forThing = thing ? ` for new ${escapeHtml(thing)} listings` : ''
-  const forThingText = thing ? ` for new ${thing} listings` : ''
+  const thing = alertTopic(opts.context)
+  const forThingText = !thing
+    ? ''
+    : /^(aircraft )?partnerships\b/i.test(thing)
+      ? ` for new ${thing}`
+      : topicHasClause(thing)
+        ? ` for new listings matching ${thing}`
+        : ` for new ${thing} listings`
+  const forThing = escapeHtml(forThingText)
   const subject = thing
     ? `Confirm your ClubHanger alerts for ${thing}`
     : 'Confirm your ClubHanger listing alerts'
@@ -795,7 +808,7 @@ export function buildPriceDropEmail(opts: {
    *  daily→weekly link, byte-exact with every send before this option
    *  existed). Pass `'monthly'` for the weekly→monthly link so the text-part
    *  label names the real target instead of always saying "weekly". */
-  frequencyTarget?: 'weekly' | 'monthly'
+  frequencyTarget?: 'daily' | 'weekly' | 'monthly'
   /** Token-scoped "snooze 30 days" link (see `/api/alerts/snooze`) — ladder
    *  parity with `frequencyUrl`, offering a real pause with an end date
    *  instead of only a lighter cadence. Renders as a fourth quiet footer
@@ -1064,7 +1077,7 @@ export function buildWidenSuggestionEmail(opts: {
    *  that count already claims. Omit/empty renders the count-only copy. */
   samples?: AlertDigestSample[]
 }): { subject: string; html: string; text: string } {
-  const label = opts.context?.trim() || 'Your alert'
+  const label = `Your ${alertNoun(opts.context)}`
   const subject = `${label} hasn't matched anything yet — widen it?`
   const manageUrl = withUtm(opts.manageUrl, 'widen')
   const countLabel = `${opts.widenCount} ${opts.widenNoun}${opts.widenCount === 1 ? '' : 's'}`
@@ -1140,19 +1153,20 @@ export function buildRepermissionEmail(opts: {
   manageUrl: string
   unsubscribeUrl: string
 }): { subject: string; html: string; text: string } {
-  const label = opts.context?.trim() || 'your alert'
-  const subject = `Still want alerts for ${label}?`
+  const label = alertTopic(opts.context)
+  const question = label ? `Still want alerts for ${label}?` : 'Still want your ClubHanger alerts?'
+  const subject = question
   const manageUrl = withUtm(opts.manageUrl, 'repermission')
 
   const html = `<!doctype html>
 <html>
   <head>${emailColorSchemeHead()}</head>
   <body class="ch-body" style="margin:0;background:#faf7f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    ${preheaderHtml(`It's been a while since we've heard from you on ${label} — still want these emails?`)}
+    ${preheaderHtml(`It's been a while since we've heard from you${label ? ` on ${label}` : ''} — still want these emails?`)}
     <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
       <p class="ch-brand" style="margin:0 0 20px;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#0284c7;">ClubHanger</p>
       <div class="ch-card" style="background:#ffffff;border:1px solid #ece6dc;border-radius:16px;padding:24px;box-shadow:0 1px 2px rgba(31,24,12,0.04),0 4px 12px rgba(31,24,12,0.06);">
-        <h1 class="ch-heading" style="font-size:19px;font-weight:700;margin:0 0 10px;">Still want alerts for ${escapeHtml(label)}?</h1>
+        <h1 class="ch-heading" style="font-size:19px;font-weight:700;margin:0 0 10px;">${escapeHtml(question)}</h1>
         <p class="ch-text" style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#475569;">
           You've been getting these for a while and we haven't seen you open one. Totally fine either way &mdash; just want to make sure your inbox is working for you, not against you.
         </p>
@@ -1174,7 +1188,7 @@ export function buildRepermissionEmail(opts: {
   </body>
 </html>`
 
-  const text = `Still want alerts for ${label}?
+  const text = `${question}
 
 You've been getting these for a while and we haven't seen you open one. Totally fine either way — just want to make sure your inbox is working for you, not against you.
 
@@ -1203,8 +1217,8 @@ export function buildAlertZeroMatchWelcomeEmail(opts: {
   unsubscribeUrl: string
   widen?: { description: string; count: number; noun: 'listing' | 'pilot'; url: string } | null
 }): { subject: string; html: string; text: string } {
-  const label = opts.context?.trim() || 'Your alert'
-  const subject = `${label} is confirmed — we're watching`
+  const noun = `your ${alertNoun(opts.context)}`
+  const subject = `Your ${alertNoun(opts.context)} is confirmed — we're watching`
   const manageUrl = withUtm(opts.manageUrl, 'confirm')
 
   const widenHtml = opts.widen
@@ -1223,13 +1237,13 @@ export function buildAlertZeroMatchWelcomeEmail(opts: {
 <html>
   <head>${emailColorSchemeHead()}</head>
   <body class="ch-body" style="margin:0;background:#faf7f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    ${preheaderHtml(`You're confirmed. Nothing matches ${label} right now — we're watching and will email you the moment something does.`)}
+    ${preheaderHtml(`You're confirmed. Nothing matches ${noun} right now — we're watching and will email you when something does.`)}
     <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
       <p class="ch-brand" style="margin:0 0 20px;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#0284c7;">ClubHanger</p>
       <div class="ch-card" style="background:#ffffff;border:1px solid #ece6dc;border-radius:16px;padding:24px;box-shadow:0 1px 2px rgba(31,24,12,0.04),0 4px 12px rgba(31,24,12,0.06);">
         <h1 class="ch-heading" style="font-size:19px;font-weight:700;margin:0 0 10px;">You&rsquo;re confirmed &mdash; we&rsquo;re watching</h1>
         <p class="ch-text" style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#475569;">
-          Nothing matches <strong>${escapeHtml(label)}</strong> right now, so there&rsquo;s no digest to send just yet. We&rsquo;ll email you the moment something does &mdash; checks run ${opts.frequency}.
+          Nothing matches <strong>${escapeHtml(noun)}</strong> right now, so there&rsquo;s no digest to send just yet. We&rsquo;ll email you when something does &mdash; checks run ${opts.frequency === 'instant' ? 'daily' : opts.frequency}.
         </p>
         ${widenHtml}
         <p style="margin:0;">
@@ -1249,7 +1263,7 @@ export function buildAlertZeroMatchWelcomeEmail(opts: {
 
   const text = `You're confirmed — we're watching
 
-Nothing matches ${label} right now, so there's no digest to send just yet. We'll email you the moment something does — checks run ${opts.frequency}.
+Nothing matches ${noun} right now, so there's no digest to send just yet. We'll email you when something does — checks run ${opts.frequency === 'instant' ? 'daily' : opts.frequency}.
 ${widenText}
 Manage your alerts: ${manageUrl}
 
@@ -1289,6 +1303,31 @@ export function compLabel(comp: CompResult): string {
   const suffix = ` · ${medianK} median · ${comp.count} comps`
   if (comp.kind === 'near') return `Near avg${suffix}`
   return `~${comp.pct}% ${comp.kind} avg${suffix}`
+}
+
+/**
+ * The saved search in words that read as a noun. Partnership searches with no
+ * make were stored as a bare location ("in South Carolina") or in the singular
+ * ("partnership near CO"), which produced subjects like "in South Carolina is
+ * confirmed". Existing rows keep those strings, so they're repaired here.
+ */
+export function alertTopic(context: string | null | undefined): string {
+  const t = (context || '').trim()
+  if (/^(in|near)\s/i.test(t)) return `partnerships ${t}`
+  return t.replace(/^(aircraft )?partnership(?=\s+(in|near)\s|$)/i, (_m, a) => `${a ?? ''}partnerships`)
+}
+
+/** True when a topic carries its own clause ("Cessna 182 in Texas"), so it
+ *  can't sit in front of a noun ("your Cessna 182 in Texas alert"). */
+function topicHasClause(topic: string): boolean {
+  return /partnerships\b|\s(in|near|under|over|from|up to|matching|grade|with|good deals only)\s?|\u2013/i.test(topic)
+}
+
+/** "Cessna 172 alert" / "alert for Cessna 182 in Texas" / "alert". */
+export function alertNoun(context: string | null | undefined): string {
+  const topic = alertTopic(context)
+  if (!topic) return 'alert'
+  return topicHasClause(topic) ? `alert for ${topic}` : `${topic} alert`
 }
 
 function escapeHtml(s: string): string {
@@ -1353,7 +1392,7 @@ function emailColorSchemeHead(): string {
  * links — those tokens must stay byte-exact for the route to resolve them.
  * Falls back to the raw URL if it isn't parseable as an absolute URL.
  */
-function withUtm(url: string, campaign: 'confirm' | 'digest' | 'price_drop' | 'combined' | 'widen' | 'repermission'): string {
+function withUtm(url: string, campaign: 'confirm' | 'digest' | 'price_drop' | 'combined' | 'widen' | 'repermission' | 'match'): string {
   try {
     const u = new URL(url)
     u.searchParams.set('utm_source', 'alert_email')
@@ -1400,6 +1439,9 @@ export type AlertDigestSample = {
   /** Formatted share label (e.g. "1/4 Share") — partnership samples only.
    *  Rendered in place of `ttaf` (aircraft-only) in the specs line. */
   shareType?: string | null
+  /** Posted here by a real member, not a demo or an imported listing. Shows
+   *  the "Posted by a member" tag. */
+  memberPost?: boolean
   /** "Looking for" summary (e.g. "Cessna, Cirrus · 172, SR22") — seeker
    *  samples only. Takes priority over `shareType`/`ttaf` in the specs line;
    *  seekers have neither a share type nor a TTAF. */
@@ -1455,6 +1497,9 @@ export type AlertDigestSample = {
    *  relative to what the subscriber actually searched, not some unstated
    *  reference point. */
   fromIcao?: string | null
+  /** Match emails only: why this fits, and what the reader should check. */
+  why?: string[]
+  check?: string[]
 }
 
 /**
@@ -1495,7 +1540,8 @@ function distanceSegment(s: AlertDigestSample): string | null {
  */
 function sampleSpecsParts(s: AlertDigestSample): string[] {
   const parts: string[] = []
-  if (s.year) parts.push(String(s.year))
+  // The title nearly always leads with the year already.
+  if (s.year && !s.title.startsWith(String(s.year))) parts.push(String(s.year))
   if (s.lookingFor) parts.push(s.lookingFor)
   else if (s.shareType) parts.push(s.shareType)
   else if (s.ttaf) parts.push(`${s.ttaf.toLocaleString()} TTAF`)
@@ -1574,6 +1620,9 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
   const compLabelHtml = s.compLabel
     ? `<p style="margin:3px 0 0;"><span style="display:inline-block;background:${s.compBelowAvg ? '#ecfdf5' : '#f1f5f9'};color:${s.compBelowAvg ? '#047857' : '#475569'};padding:1px 7px;border-radius:9999px;font-size:11px;font-weight:600;">${escapeHtml(s.compLabel)}</span></p>`
     : ''
+  const memberHtml = s.memberPost
+    ? `<p style="margin:0 0 3px;"><span style="display:inline-block;background:#e0f2fe;color:#075985;padding:1px 7px;border-radius:9999px;font-size:11px;font-weight:600;">Posted by a member</span></p>`
+    : ''
   // Rendered as a sibling AFTER the card's own <a>, never nested inside it
   // (nested anchors are invalid HTML and unreliable across email clients).
   // Right-aligned + tiny so it reads as a quiet footer affordance, never
@@ -1589,6 +1638,11 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
     ? `<p style="margin:4px 0 0;"><a href="${escapeAttr(s.watchUrl)}" style="font-size:11px;font-weight:600;color:#0284c7;text-decoration:none;">Watch this listing &rarr;</a></p>`
     : ''
 
+  const fitHtml = [
+    s.why?.length ? `<p class="ch-text" style="margin:6px 0 0;font-size:12px;line-height:1.5;color:#334155;"><strong>Why it fits:</strong> ${escapeHtml(s.why.join('. '))}.</p>` : '',
+    s.check?.length ? `<p class="ch-muted" style="margin:3px 0 0;font-size:12px;line-height:1.5;color:#64748b;"><strong>Check:</strong> ${escapeHtml(s.check.join('. '))}.</p>` : '',
+  ].join('')
+
   // Table-based, not flexbox: Outlook on Windows renders through Word, which
   // ignores `display:flex` entirely — the old flex card collapsed there,
   // stacking a full-width photo above the copy. A `role="presentation"` table
@@ -1600,11 +1654,13 @@ function sampleCardHtml(s: AlertDigestSample, notRelevantUrl?: string): string {
           <tr>
             ${photoCell}
             <td valign="top" style="vertical-align:top;">
+              ${memberHtml}
               <p class="ch-heading" style="margin:0 0 3px;font-weight:700;font-size:14px;color:#0f172a;"><a class="ch-heading" href="${escapeAttr(s.url)}" style="color:#0f172a;text-decoration:none;">${escapeHtml(s.title)}</a></p>
               ${specs ? `<p class="ch-muted" style="margin:0 0 4px;font-size:12px;line-height:1.5;color:#64748b;">${specs}</p>` : ''}
               ${priceHtml ? `<p style="margin:0;">${priceHtml}</p>` : ''}
               ${compLabelHtml}
               ${alsoMatchesNote}
+              ${fitHtml}
             </td>
           </tr>
         </table>
@@ -1644,7 +1700,7 @@ function buildAlertDigestEmailCore(opts: {
    *  daily→weekly link, byte-exact with every send before this option
    *  existed). Pass `'monthly'` for the weekly→monthly link so the text-part
    *  label names the real target instead of always saying "weekly". */
-  frequencyTarget?: 'weekly' | 'monthly'
+  frequencyTarget?: 'daily' | 'weekly' | 'monthly'
   /** Token-scoped "snooze 30 days" link (see `/api/alerts/snooze`) — ladder
    *  parity with `frequencyUrl`, offering a real pause with an end date
    *  instead of only a lighter cadence. Renders as a fourth quiet footer
@@ -1713,9 +1769,10 @@ function buildAlertDigestEmailCore(opts: {
    *  `unsubscribe_token` yet, same graceful-degrade as `manageUrl`. */
   viewUrl?: string
 }): { subject: string; html: string; text: string } {
-  const thing = (opts.context || '').trim()
-  const forThing = thing ? ` ${escapeHtml(thing)}` : ''
-  const forThingText = thing ? ` ${thing}` : ''
+  const thing = alertTopic(opts.context)
+  const noun = alertNoun(opts.context)
+  // Only a plain topic ("Cessna 172") can sit in front of "listings"/"matches".
+  const ctaThing = thing && !topicHasClause(thing) ? ` ${escapeHtml(thing)}` : ''
   const samples = (opts.samples ?? []).map((s) => ({ ...s, url: withUtm(s.url, 'digest') }))
   const listingsUrl = withUtm(opts.listingsUrl, 'digest')
   const manageUrl = withUtm(opts.manageUrl, 'digest')
@@ -1743,18 +1800,19 @@ function buildAlertDigestEmailCore(opts: {
   // genuine new match (no price drops, no sample/first-send framing) and a
   // usable sample — never fabricate a title/price that isn't in the data, so
   // every other case falls back to the generic count-only subject above.
-  // When more than one listing is new, prefer a below-market deal sample
+  // When more than one listing is new, prefer a member's own post, then a
+  // below-market deal sample
   // (else the first) and name the honest remainder via `+ N more`, computed
   // from the real `newCount` — not `samples.length`, which is capped below
   // the true count.
   const standout =
     !isSample && !isFirstSend && opts.newCount >= 1 && opts.dropCount === 0 && samples.length >= 1
-      ? (samples.find((s) => s.compBelowAvg) ?? samples[0])
+      ? (samples.find((s) => s.memberPost && s.price != null) ?? samples.find((s) => s.compBelowAvg) ?? samples[0])
       : null
   const standoutMore = standout ? opts.newCount - 1 : 0
   const subject =
     standout && standout.title && standout.price != null
-      ? `New: ${standout.title} at ${formatUsd(standout.price)}${standoutMore > 0 ? ` + ${standoutMore} more` : ''}${thing ? ` — your ${thing} alert` : ' — new match on ClubHanger'}`
+      ? `New: ${standout.title} at ${formatUsd(standout.price)}${standoutMore > 0 ? ` + ${standoutMore} more` : ''}${thing ? ` — your ${noun}` : ' — new match on ClubHanger'}`
       : isSample
         ? `Sample: ${subjectBase}`
         : subjectBase
@@ -1763,12 +1821,12 @@ function buildAlertDigestEmailCore(opts: {
     ? `<div style="margin:0 0 20px;">${samples.map((s) => sampleCardHtml(s, notRelevantLink(opts.digestFeedbackBaseUrl, s))).join('')}</div>`
     : ''
   const remaining = total - samples.length
-  const ctaLabel = samples.length > 0 && remaining > 0 ? `See all${forThing} matches` : `View${forThing} listings`
+  const ctaLabel = samples.length > 0 && remaining > 0 ? `See all${ctaThing} matches` : `View${ctaThing} listings`
   const bodyCopy = isSample
-    ? `${countLabel} for your${forThing} alert right now.`
+    ? `${countLabel} for your ${escapeHtml(noun)} right now.`
     : isFirstSend
-      ? `${countLabel} for your${forThing} alert — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
-      : `There ${total === 1 ? 'is' : 'are'} ${countLabel} matching your${forThing} alert on ClubHanger ${periodLabel}.`
+      ? `${countLabel} for your ${escapeHtml(noun)} — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
+      : `There ${total === 1 ? 'is' : 'are'} ${countLabel} matching your ${escapeHtml(noun)} on ClubHanger ${periodLabel}.`
   const sampleBannerHtml = isSample
     ? `<p style="margin:0 0 14px;font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 12px;">Sample email &mdash; ${escapeHtml(opts.sampleNote!)}</p>`
     : ''
@@ -1810,10 +1868,10 @@ function buildAlertDigestEmailCore(opts: {
   // `preheaderHtml`'s own `escapeHtml()` call doesn't double-escape entities
   // already escaped into `bodyCopy`/`forThing`.
   const preheaderText = isSample
-    ? `${countLabelText} for your${forThingText} alert right now.`
+    ? `${countLabelText} for your ${noun} right now.`
     : isFirstSend
-      ? `${countLabelText} for your${forThingText} alert — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
-      : `There ${total === 1 ? 'is' : 'are'} ${countLabelText} matching your${forThingText} alert on ClubHanger ${periodLabel}.`
+      ? `${countLabelText} for your ${noun} — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
+      : `There ${total === 1 ? 'is' : 'are'} ${countLabelText} matching your ${noun} on ClubHanger ${periodLabel}.`
 
   const html = `<!doctype html>
 <html>
@@ -1843,7 +1901,7 @@ function buildAlertDigestEmailCore(opts: {
       ${shareHtml}
       ${replyToFooterHtml}
       <p class="ch-muted" style="font-size:12px;line-height:1.6;color:#a89f8e;margin:20px 4px 0;">
-        You&rsquo;re receiving this because you set up${forThing} alerts on ClubHanger.
+        You&rsquo;re receiving this because you set up ${thing ? `an alert for ${escapeHtml(thing)}` : 'alerts'} on ClubHanger.
         <a href="${escapeAttr(manageUrl)}" style="color:#a89f8e;">Manage alerts</a>
         &middot;
         <a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:#a89f8e;">Unsubscribe</a>${opts.frequencyUrl ? ` &middot; <a href="${escapeAttr(opts.frequencyUrl)}" style="color:#a89f8e;">Get fewer emails</a>` : ''}${opts.snoozeUrl ? ` &middot; <a href="${escapeAttr(opts.snoozeUrl)}" style="color:#a89f8e;">Snooze 30 days</a>` : ''}.
@@ -1862,10 +1920,10 @@ function buildAlertDigestEmailCore(opts: {
     .join('\n')
 
   const bodyCopyText = isSample
-    ? `${countLabelText} for your${forThingText} alert right now.`
+    ? `${countLabelText} for your ${noun} right now.`
     : isFirstSend
-      ? `${countLabelText} for your${forThingText} alert — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
-      : `${countLabelText} matching your${forThingText} alert on ClubHanger.`
+      ? `${countLabelText} for your ${noun} — here's what's live the moment you confirmed. We'll email again automatically when something new matches.`
+      : `${countLabelText} matching your ${noun} on ClubHanger.`
   const sampleBannerText = isSample ? `SAMPLE EMAIL — ${opts.sampleNote}\n\n` : ''
 
   const crossSellText = opts.crossSell ? `\n${opts.crossSell.label}\n${opts.crossSell.acceptUrl}\n` : ''
@@ -2044,7 +2102,10 @@ function buildCombinedAlertDigestEmailCore(opts: {
   // view in browser) is one click away on /alerts/manage via the footer —
   // the old five-link row under every section was the busiest thing in the
   // email and none of it was the reason anyone opened it.
-  const alertName = (s: AlertDigestSection) => (s.context || '').trim() || 'Your alert'
+  const alertName = (s: AlertDigestSection) => {
+    const topic = alertTopic(s.context)
+    return topic ? topic[0].toUpperCase() + topic.slice(1) : 'Your alert'
+  }
   const seeAllLead = cards.length
     ? `+${remaining} more ${remaining === 1 ? 'match' : 'matches'} not shown — see all:`
     : `See all ${totalMatches} ${totalMatches === 1 ? 'match' : 'matches'}:`
@@ -2156,49 +2217,107 @@ export function buildCombinedAlertDigestEmail(
   }
 }
 
+/** Some pilots write their whole story in the title. */
+function clip(title: string, max = 90): string {
+  if (title.length <= max) return title
+  return `${title.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,.(]+$/, '')}…`
+}
+
 /**
- * Build the "new matches on your listing" email for a partnership/seeker owner.
- * `listingLabel` is the owner's own listing (e.g. "your 2004 Cessna 172S Skyhawk
- * partnership"); `otherSideLabel` names what showed up (e.g. "pilots seeking a
- * partnership" / "partnerships"). Unlike the search-alert digest this has no
- * unsubscribe link — it's tied to the owner's own active listing, the same
- * unprompted-but-relevant precedent as the existing new-message notification.
+ * Match email for one person's own post: a pilot looking for a share gets
+ * partnerships that may fit, an owner gets pilots that may fit. They didn't ask
+ * for it, so it says why it came and has a one-click opt-out.
  */
 export function buildMatchAlertEmail(opts: {
-  listingLabel: string
-  otherSideLabel: string
-  count: number
-  matchesUrl: string
+  side: 'pilot' | 'owner'
+  /** The recipient's own post, as titled on the site. */
+  postTitle: string
+  postUrl: string
+  /** Best matches first; `total` may be higher. */
+  matches: AlertDigestSample[]
+  total: number
+  browseUrl: string
+  unsubscribeUrl: string
 }): { subject: string; html: string; text: string } {
-  const countLabel = opts.count === 1 ? `1 new match` : `${opts.count} new matches`
-  const subject = `${countLabel} for ${opts.listingLabel} on ClubHanger`
+  const { side, total } = opts
+  const matches = opts.matches.map((m) => ({ ...m, title: clip(m.title), url: withUtm(m.url, 'match') }))
+  const postTitle = clip(opts.postTitle)
+  const first = matches[0]
+  const thing = side === 'pilot' ? (total === 1 ? 'partnership' : 'partnerships') : total === 1 ? 'pilot' : 'pilots'
+  const heading = `${total} ${thing} ${side === 'pilot' ? 'that' : 'who'} may fit`
+  const subject =
+    side === 'pilot'
+      ? `${total === 1 ? 'A partnership' : `${total} partnerships`} that may fit: ${first.title}${total > 1 ? ' and more' : ''}`
+      : `${total === 1 ? 'A pilot who' : `${total} pilots who`} may fit your partnership`
+  const intro =
+    side === 'pilot'
+      ? `We compared your post, “${postTitle}”, with the partnerships on ClubHanger.`
+      : `We compared your listing, “${postTitle}”, with pilots looking for a share on ClubHanger.`
+  const outro =
+    side === 'pilot'
+      ? `Open ${total === 1 ? 'it' : 'any of them'} to see the details and how to get in touch.`
+      : `Open ${total === 1 ? 'the pilot’s post' : 'a pilot’s post'} to read more and send a message.`
+  const more = total - matches.length
+  const browseUrl = withUtm(opts.browseUrl, 'match')
+  const cta =
+    total === 1
+      ? { url: first.url, label: side === 'pilot' ? 'View this partnership' : 'View this pilot' }
+      : { url: browseUrl, label: side === 'pilot' ? 'Browse partnerships' : 'Browse pilots' }
+  const reason = `You’re receiving this because you posted on ClubHanger. We email you once about each match.`
 
   const html = `<!doctype html>
 <html>
   <head>${emailColorSchemeHead()}</head>
-  <body class="ch-body" style="margin:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <body class="ch-body" style="margin:0;background:#faf7f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    ${preheaderHtml(first.why?.length ? `${first.title}: ${first.why.join('. ')}.` : intro)}
     <div style="max-width:520px;margin:0 auto;padding:32px 20px;">
-      <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 12px;">${escapeHtml(countLabel)}</h1>
-      <p class="ch-text" style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 20px;">
-        ${opts.count === 1 ? 'A new listing' : 'New listings'} for ${escapeHtml(opts.otherSideLabel)}
-        now match ${escapeHtml(opts.listingLabel)} on ClubHanger.
-      </p>
-      <p style="margin:0 0 24px;">
-        <a href="${escapeAttr(opts.matchesUrl)}"
-           style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
-          View your matches
-        </a>
-      </p>
-      <p class="ch-muted" style="font-size:12px;line-height:1.6;color:#94a3b8;margin:16px 0 0;">
-        You&rsquo;re receiving this because you have an active listing on ClubHanger.
+      <p class="ch-brand" style="margin:0 0 20px;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#0284c7;">ClubHanger</p>
+      <div class="ch-card" style="background:#ffffff;border:1px solid #ece6dc;border-radius:16px;padding:24px;box-shadow:0 1px 2px rgba(31,24,12,0.04),0 4px 12px rgba(31,24,12,0.06);">
+        <h1 class="ch-heading" style="font-size:20px;font-weight:700;margin:0 0 10px;">${escapeHtml(heading)}</h1>
+        <p class="ch-muted" style="font-size:14px;line-height:1.6;color:#64748b;margin:0 0 12px;">${escapeHtml(intro)}</p>
+        <div style="margin:0 0 16px;">${matches.map((m) => sampleCardHtml(m)).join('')}</div>
+        ${more > 0 ? `<p class="ch-muted" style="font-size:13px;color:#64748b;margin:0 0 12px;">Plus ${more} more on ClubHanger.</p>` : ''}
+        <p class="ch-text" style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 16px;">${outro}</p>
+        <p style="margin:0;">
+          <a href="${escapeAttr(cta.url)}"
+             style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">
+            ${cta.label}
+          </a>
+        </p>
+      </div>
+      <p class="ch-muted" style="font-size:12px;line-height:1.6;color:#a89f8e;margin:20px 4px 0;">
+        ${reason}
+        <a href="${escapeAttr(opts.postUrl)}" style="color:#a89f8e;">See your post</a>
+        &middot;
+        <a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:#a89f8e;">Stop match emails</a>.
       </p>
     </div>
   </body>
 </html>`
 
-  const text = `${countLabel} for ${opts.listingLabel} on ClubHanger.
+  const lines = matches.map((m) => {
+    const facts = [...sampleSpecsParts(m), samplePriceText(m)].filter(Boolean).join(' · ')
+    return [
+      `${m.title}${m.memberPost ? ' (posted by a member)' : ''}`,
+      facts,
+      m.why?.length ? `Why it fits: ${m.why.join('. ')}.` : '',
+      m.check?.length ? `Check: ${m.check.join('. ')}.` : '',
+      m.url,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  })
+  const text = `${heading}
 
-View your matches: ${opts.matchesUrl}`
+${intro}
+
+${lines.join('\n\n')}
+${more > 0 ? `\nPlus ${more} more: ${browseUrl}\n` : ''}
+${outro}
+
+${reason}
+Your post: ${opts.postUrl}
+Stop match emails: ${opts.unsubscribeUrl}`
 
   return { subject, html, text }
 }

@@ -9,6 +9,28 @@ Alert email was paused for everyone except zealoustiger@gmail.com. Two layers:
    `paused` rows are skipped. Prod has no `paused_until` column yet, so nothing
    auto-resumes these.
 
+## Before restoring (added 2026-12-29)
+
+- Restore the five rows with a recent window. Their `last_digest_at` stopped in
+  August. The code now caps the window at one cadence plus 7 days, and setting it
+  to a week ago makes the first email an ordinary weekly digest. Use this in place
+  of the first line of the SQL below:
+  `update alerts set status = 'confirmed', last_digest_at = now() - interval '7 days' where id in (`
+- Rows saved by the partnership banner before 2026-12-29 carry a one-state label
+  with the page's own path, so they match every state (or nothing). Look first:
+  ```sql
+  select id, context, source_path, status from alerts
+  where context ~ '^partnership near [A-Z]{2}$' and source_path !~ 'state=';
+  ```
+  then point each one at the state in its label:
+  ```sql
+  update alerts set source_path = '/partnerships?state=' || right(context, 2)
+  where context ~ '^partnership near [A-Z]{2}$' and source_path !~ 'state=';
+  ```
+- Stage the rollout without code: `EMAIL_ALLOWLIST` takes a comma-separated list
+  of addresses. An empty string opens it to everyone.
+- Set `CRON_SECRET` in production first. Without it anyone can trigger the crons.
+
 ## To restore, run:
 
 ```sql
@@ -24,3 +46,15 @@ update alerts set status = 'confirmed' where id in (
 All five were `status='confirmed'` before the pause. Rows left untouched:
 zealoustiger@gmail.com (allowlisted) and all `pending` rows (never emailable
 until confirmed, and the code gate covers them once deployed).
+
+## Daily match emails (separate switch)
+
+`/api/cron/match-alert-digest` emails pilots about partnerships that may fit their post, and
+owners about pilots who may fit theirs. It sends nothing until both of these are done:
+
+1. Run the "Daily match emails" block at the end of `supabase/schema.sql`. It adds four columns
+   and two private tables, and changes no existing data.
+2. Set `EMAIL_OPEN_TYPES=match-alert` in Vercel and redeploy. This opens match emails only; every
+   other alert stays paused. Remove it to stop them again.
+
+Existing matches count, so the first run after step 2 emails everything that fits today.

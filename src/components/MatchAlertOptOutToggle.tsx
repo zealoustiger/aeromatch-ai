@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { updateMatchAlertOptOut } from '@/app/actions'
 
-// Persistent per-listing switch (not hidden behind "Edit") for the weekly
+// Persistent per-listing switch (not hidden behind "Edit") for the daily
 // `match-alert-digest` email — sits inline with `MatchAlertDisclosure` on
 // `/listings`. Only partnerships/seekers get this email (aircraft-for-sale
 // rows never render this).
