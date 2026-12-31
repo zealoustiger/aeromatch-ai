@@ -82,3 +82,14 @@ test('seeker: make + model', () => {
 test('seeker: model only', () => {
   assert.equal(autoNameSearch('model=172', '/partnerships/seeking'), '172 seekers')
 })
+
+test('aircraft: price range and several models', () => {
+  assert.equal(
+    autoNameSearch('make=Cirrus&model=SR20,SR22&min_price=10000&max_price=130000', '/aircraft'),
+    'Cirrus SR20 / SR22 for sale $10k–$130k'
+  )
+})
+
+test('aircraft: price floor alone', () => {
+  assert.equal(autoNameSearch('min_price=50000', '/aircraft'), 'Aircraft for sale over $50k')
+})

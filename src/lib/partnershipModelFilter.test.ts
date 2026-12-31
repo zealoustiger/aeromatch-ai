@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parsePartnershipModelList,
-  applyPartnershipModelFilter,
+  applyModelFilter,
   applyPartnershipAlertFilters,
   parsePartnershipAlertExtras,
 } from './partnershipModelFilter.ts'
@@ -50,22 +50,22 @@ function fakeQuery() {
   return { q, calls }
 }
 
-test('applyPartnershipModelFilter: no model → query untouched', () => {
+test('applyModelFilter: no model → query untouched', () => {
   const { q, calls } = fakeQuery()
-  const result = applyPartnershipModelFilter(q, undefined)
+  const result = applyModelFilter(q, undefined)
   assert.equal(result, q)
   assert.deepEqual(calls, [])
 })
 
-test('applyPartnershipModelFilter: one model → single .eq (matches browse page)', () => {
+test('applyModelFilter: one model → single .eq (matches browse page)', () => {
   const { q, calls } = fakeQuery()
-  applyPartnershipModelFilter(q, '172')
+  applyModelFilter(q, '172')
   assert.deepEqual(calls, [{ method: 'eq', args: ['model', '172'] }])
 })
 
-test('applyPartnershipModelFilter: multiple models → .in with the full list (OR match)', () => {
+test('applyModelFilter: multiple models → .in with the full list (OR match)', () => {
   const { q, calls } = fakeQuery()
-  applyPartnershipModelFilter(q, '172, 182')
+  applyModelFilter(q, '172, 182')
   assert.deepEqual(calls, [{ method: 'in', args: ['model', ['172', '182']] }])
 })
 

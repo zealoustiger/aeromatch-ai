@@ -26,7 +26,8 @@ function compactMoney(raw: string | null): string | null {
 
 function nameAircraft(p: URLSearchParams): string {
   const make = p.get('make')?.trim()
-  const model = p.get('model')?.trim()
+  // Several models arrive comma-joined ("SR20,SR22").
+  const model = (p.get('model') ?? '').split(',').map((m) => m.trim()).filter(Boolean).join(' / ')
   const lead = [make, model].filter(Boolean).join(' ') || 'Aircraft'
 
   let name = `${lead} for sale`
@@ -36,7 +37,10 @@ function nameAircraft(p: URLSearchParams): string {
 
   const tail: string[] = []
   const maxPrice = compactMoney(p.get('max_price'))
-  if (maxPrice) tail.push(`under ${maxPrice}`)
+  const minPrice = compactMoney(p.get('min_price'))
+  if (minPrice && maxPrice) tail.push(`${minPrice}–${maxPrice}`)
+  else if (maxPrice) tail.push(`under ${maxPrice}`)
+  else if (minPrice) tail.push(`over ${minPrice}`)
   const minYear = p.get('min_year')?.trim()
   if (minYear) tail.push(`${minYear}+`)
   const maxTt = p.get('max_tt')?.trim()

@@ -39,7 +39,7 @@ import { parseGradeFilter, gradeQueryPlan, type Grade } from '@/lib/listingQuali
 import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassify'
 import { partnershipEmailTitle } from '@/lib/partnershipEmailTitle'
 import { MEMBER_POOL, isMemberPost, memberCardsFirst, memberPostsFirst } from '@/lib/memberPosts'
-import { applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from '@/lib/partnershipModelFilter'
+import { applyModelFilter, applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from '@/lib/partnershipModelFilter'
 import { getCrossSellSuggestion } from '@/lib/alertCrossSell'
 import { dedupeDigestSectionSamples } from '@/lib/alertDigestDedupe'
 import { withShareParam } from '@/lib/shareAlertLink'
@@ -481,7 +481,7 @@ export async function resolveAircraftAirportState(
  *  typed chains unchanged. */
 function applyAircraftFilters(q: any, target: Extract<AlertTarget, { type: 'aircraft' }>): any {
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  if (target.model) q = q.eq('model', target.model)
+  q = applyModelFilter(q, target.model)
   if (target.modelPattern) q = q.ilike('model', target.modelPattern)
   if (target.notModelPattern) q = q.not('model', 'ilike', target.notModelPattern)
   if (target.modelLike) q = q.ilike('model', `${target.modelLike.replace(/[%,]/g, '')}%`)
@@ -544,7 +544,7 @@ async function countNewAircraft(
     .gte('first_seen_at', since)
 
   if (target.make) q = q.ilike('make', `%${target.make}%`)
-  if (target.model) q = q.eq('model', target.model)
+  q = applyModelFilter(q, target.model)
   if (target.modelPattern) q = q.ilike('model', target.modelPattern)
   if (target.notModelPattern) q = q.not('model', 'ilike', target.notModelPattern)
   if (target.modelLike) q = q.ilike('model', `${target.modelLike.replace(/[%,]/g, '')}%`)
