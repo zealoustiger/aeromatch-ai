@@ -74,3 +74,26 @@ export function isOperatorEmail(email: string, adminEmails: string = process.env
   const operators = ['zealoustiger@gmail.com', ...adminEmails.split(',')].map((e) => e.trim().toLowerCase())
   return operators.filter(Boolean).includes(email.trim().toLowerCase())
 }
+
+/** Give the automatic notice time to go out before calling a message missed. */
+export const MISSED_AFTER_MS = 60 * 60 * 1000
+
+/**
+ * The messages a listing owner was never emailed about and never answered, or
+ * null when there is nothing to tell them: already notified or reminded, already
+ * replied, or so recent that the automatic notice may still be on its way.
+ */
+export function missedRun(
+  messages: ThreadMessage[],
+  thread: { owner_id: string; inquirer_id: string; last_notified_at: string | null; reminded_at: string | null },
+  nowMs: number
+): { firstSentAt: string; bodies: string[] } | null {
+  if (thread.last_notified_at || thread.reminded_at) return null
+  if (messages.some((m) => m.sender_id === thread.owner_id)) return null
+  const theirs = messages
+    .filter((m) => m.sender_id === thread.inquirer_id)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+  if (theirs.length === 0) return null
+  if (nowMs - Date.parse(theirs[theirs.length - 1].created_at) < MISSED_AFTER_MS) return null
+  return { firstSentAt: theirs[0].created_at, bodies: unansweredRun(theirs, thread.inquirer_id) }
+}

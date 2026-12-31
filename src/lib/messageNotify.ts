@@ -22,7 +22,7 @@ import {
 
 export * from './messageNotifyRules'
 
-interface ThreadRow {
+export interface ThreadRow {
   id: string
   owner_id: string
   inquirer_id: string
@@ -43,7 +43,7 @@ interface Subject {
 
 type Admin = ReturnType<typeof createAdminClient>
 
-async function loadSubject(admin: Admin, t: ThreadRow): Promise<Subject> {
+export async function loadSubject(admin: Admin, t: ThreadRow): Promise<Subject> {
   if (t.partnership_id) {
     const { data: p } = await admin
       .from('partnerships')
