@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { CheckCircle2, BellOff, AlertCircle, MailOpen, Moon, ThumbsUp, ThumbsDown } from 'lucide-react'
+import { CheckCircle2, Bell, BellOff, AlertCircle, MailOpen, Moon, ThumbsUp, ThumbsDown } from 'lucide-react'
 import UnsubscribeRecover from '@/components/UnsubscribeRecover'
 import AlertCrossSell from '@/components/AlertCrossSell'
 import AlertStatusTracker from '@/components/AlertStatusTracker'
@@ -81,6 +81,20 @@ const STATES = {
     ring: 'bg-slate-100',
     title: 'Get fewer emails?',
     body: 'Nothing has changed yet. Tap the button and daily alerts become weekly, and weekly alerts become monthly.',
+  },
+  'confirm-watch': {
+    icon: Bell,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Watch this listing?',
+    body: "Nothing has changed yet. Tap the button and we'll email you if its price drops or it's no longer available.",
+  },
+  'confirm-alert': {
+    icon: Bell,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Add this alert?',
+    body: "Nothing has changed yet. Tap the button and we'll email you about new matches for this search too.",
   },
   unsubscribed: {
     icon: BellOff,
@@ -187,6 +201,8 @@ const CONFIRM: Partial<Record<StateKey, { action: string; label: string }>> = {
   'confirm-monthly': { action: '/api/alerts/frequency?dir=monthly', label: 'Switch to monthly' },
   'confirm-daily': { action: '/api/alerts/frequency?dir=daily', label: 'Switch to daily' },
   'confirm-step': { action: '/api/alerts/frequency?dir=step', label: 'Get fewer emails' },
+  'confirm-watch': { action: '/api/alerts/digest-cross-sell', label: 'Watch this listing' },
+  'confirm-alert': { action: '/api/alerts/digest-cross-sell', label: 'Add this alert' },
 }
 
 function resolveState(raw: string | string[] | undefined): StateKey {
@@ -209,6 +225,16 @@ export default async function AlertStatusPage({
   const crossSellContext = Array.isArray(rawContext) ? rawContext[0] : rawContext
   const rawCrossSellSource = params.source
   const crossSellSource = Array.isArray(rawCrossSellSource) ? rawCrossSellSource[0] : rawCrossSellSource
+  // The "add an alert" pages carry what to add; the button sends it on.
+  const addsAlert = key === 'confirm-watch' || key === 'confirm-alert'
+  const rawPath = params.path
+  const addPath = Array.isArray(rawPath) ? rawPath[0] : rawPath
+  const confirmQuery = new URLSearchParams({ token: token ?? '' })
+  if (addsAlert) {
+    confirmQuery.set('path', addPath ?? '')
+    confirmQuery.set('context', crossSellContext ?? '')
+    confirmQuery.set('source', crossSellSource ?? '')
+  }
   const rawNewEmail = params.newEmail
   const emailChangedTo = Array.isArray(rawNewEmail) ? rawNewEmail[0] : rawNewEmail
 
@@ -392,10 +418,13 @@ export default async function AlertStatusPage({
                   ? `This alert is paused until ${snoozeResumeDate} — we'll pick back up automatically then, no need to come back and resume it yourself.`
                   : confirmedBody ?? body}
           </p>
+          {addsAlert && crossSellContext && (
+            <p className="mt-3 text-base font-semibold text-slate-900">{crossSellContext}</p>
+          )}
           {confirm && token && (
             <form
               method="post"
-              action={`${confirm.action}${confirm.action.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`}
+              action={`${confirm.action}${confirm.action.includes('?') ? '&' : '?'}${confirmQuery}`}
               className="mt-6"
             >
               <input type="hidden" name={FROM_PAGE_FIELD} value="1" />

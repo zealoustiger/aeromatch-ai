@@ -4,10 +4,11 @@ import { SITE_URL } from '@/lib/seo'
 
 export const dynamic = 'force-dynamic'
 
-// One-click accept for a "want this alert too?" suggestion — GET-only, same
-// precedent as `/api/alerts/frequency`, so the link works straight from an
-// email client with no page/JS in between. `token` is the sending alert's
-// own `unsubscribe_token` (already proven safe to embed in digest emails);
+// Accept for a "want this alert too?" suggestion in an email. Same shape as
+// `/api/alerts/frequency`: opening the link (GET) only shows a page with a
+// button, since email scanners open links too, and the button (POST) adds the
+// alert. `token` is the
+// sending alert's own `unsubscribe_token` (already proven safe to embed in digest emails);
 // resolving the owner through it means no second opt-in email is needed —
 // the address is already verified. `path` must be the exact source_path the
 // email actually offered, so a tampered link can't subscribe someone to an
@@ -23,20 +24,36 @@ export const dynamic = 'force-dynamic'
 // be spoofed to an arbitrary value.
 const ALLOWED_SOURCES = new Set(['digest_cross_sell', 'watch_unavailable_email', 'digest_sample_watch'])
 
-export async function GET(req: NextRequest) {
-  const token = req.nextUrl.searchParams.get('token')?.trim()
-  const context = req.nextUrl.searchParams.get('context')?.trim() ?? ''
-  const path = req.nextUrl.searchParams.get('path')?.trim()
-  const rawSource = req.nextUrl.searchParams.get('source')?.trim()
-  const source = rawSource && ALLOWED_SOURCES.has(rawSource) ? rawSource : 'digest_cross_sell'
+const invalid = (status = 307) => NextResponse.redirect(`${SITE_URL}/alerts/status?state=invalid`, status)
 
-  const invalid = () => NextResponse.redirect(`${SITE_URL}/alerts/status?state=invalid`)
+function readParams(req: NextRequest) {
+  const get = (name: string) => req.nextUrl.searchParams.get(name)?.trim() ?? ''
+  const rawSource = get('source')
+  return {
+    token: get('token'),
+    path: get('path'),
+    context: get('context'),
+    source: ALLOWED_SOURCES.has(rawSource) ? rawSource : 'digest_cross_sell',
+  }
+}
+
+/** Opening the link changes nothing. */
+export async function GET(req: NextRequest) {
+  const { token, path, context, source } = readParams(req)
   if (!token || !path) return invalid()
+  const state = path.startsWith('/aircraft/listing/') ? 'confirm-watch' : 'confirm-alert'
+  return NextResponse.redirect(`${SITE_URL}/alerts/status?${new URLSearchParams({ state, token, path, context, source })}`)
+}
+
+/** That page's button. */
+export async function POST(req: NextRequest) {
+  const { token, path, context, source } = readParams(req)
+  if (!token || !path) return invalid(303)
 
   try {
     const admin = createAdminClient()
     const { data: owner } = await admin.from('alerts').select('email').eq('unsubscribe_token', token).maybeSingle()
-    if (!owner?.email) return invalid()
+    if (!owner?.email) return invalid(303)
 
     const payload: Record<string, unknown> = {
       email: owner.email,
@@ -57,14 +74,15 @@ export async function GET(req: NextRequest) {
     // idempotent success (a re-click of the same email link).
     if (error && error.code !== '23505') {
       console.error('[alerts/digest-cross-sell] insert failed:', error.message)
-      return invalid()
+      return invalid(303)
     }
 
     return NextResponse.redirect(
-      `${SITE_URL}/alerts/status?state=cross_sell_added&context=${encodeURIComponent(context)}&token=${encodeURIComponent(token)}&source=${encodeURIComponent(source)}`
+      `${SITE_URL}/alerts/status?state=cross_sell_added&context=${encodeURIComponent(context)}&token=${encodeURIComponent(token)}&source=${encodeURIComponent(source)}`,
+      303
     )
   } catch (err) {
     console.error('[alerts/digest-cross-sell] error:', err)
-    return invalid()
+    return invalid(303)
   }
 }

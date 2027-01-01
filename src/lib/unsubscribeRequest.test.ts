@@ -23,6 +23,7 @@ test('opening an email link never changes a subscription', () => {
     ['match-emails/unsubscribe', 'stopMatchEmails('],
     ['alerts/snooze', 'snoozeAlertByToken('],
     ['alerts/frequency', 'applyFrequency'],
+    ['alerts/digest-cross-sell', '.insert('],
   ]) {
     const src = readFileSync(new URL(`../app/api/${file}/route.ts`, import.meta.url), 'utf8')
     const get = src.slice(src.indexOf('export async function GET'), src.indexOf('export async function POST'))
