@@ -4,7 +4,7 @@ import { SITE_URL } from '@/lib/seo'
 
 export const dynamic = 'force-dynamic'
 
-// One-click "was this digest useful?" vote from a digest email's footer link
+// "Was this digest useful?" vote from a digest email's footer link
 // (`vote=up|down`), OR a per-sample "Not relevant?" vote on one listing in the
 // digest (`listing=<id>&type=<aircraft|partnership|seeker>&title=<title>`) —
 // see AlertDigestSample/notRelevantLink in email.ts. Service role because
@@ -15,17 +15,38 @@ export const dynamic = 'force-dynamic'
 // already-used token lands on the same `invalid` state the other alert
 // token routes use, never a raw error page. `listing`'s path is rebuilt
 // server-side from `type` rather than trusting a client-supplied URL.
-export async function GET(req: NextRequest) {
+// Opening the link (GET) only shows a page with a button, since email scanners
+// open links too; the button (POST) records the vote.
+function readParams(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
   const voteRaw = req.nextUrl.searchParams.get('vote')?.trim()
-  const vote = voteRaw === 'up' || voteRaw === 'down' ? voteRaw : null
+  const vote: 'up' | 'down' | null = voteRaw === 'up' || voteRaw === 'down' ? voteRaw : null
   const listingId = req.nextUrl.searchParams.get('listing')?.trim() || null
   const listingType = req.nextUrl.searchParams.get('type')?.trim()
   const listingTitle = req.nextUrl.searchParams.get('title')?.trim()
+  return { token, vote, listingId, listingType, listingTitle }
+}
 
+/** Opening the link records nothing. */
+export async function GET(req: NextRequest) {
+  const { token, vote, listingId, listingType, listingTitle } = readParams(req)
+  if (!token || (!vote && !listingId)) return NextResponse.redirect(`${SITE_URL}/alerts/status?state=invalid`)
+  const qs = new URLSearchParams({ state: listingId ? 'confirm-not-relevant' : `confirm-vote-${vote}`, token })
+  if (listingId) {
+    qs.set('listing', listingId)
+    qs.set('type', listingType ?? '')
+    qs.set('title', listingTitle ?? '')
+  }
+  return NextResponse.redirect(`${SITE_URL}/alerts/status?${qs}`)
+}
+
+/** That page's button. */
+export async function POST(req: NextRequest) {
+  const { token, vote, listingId, listingType, listingTitle } = readParams(req)
   const dest = (state: string) =>
     NextResponse.redirect(
-      `${SITE_URL}/alerts/status?state=${state}${token ? `&token=${encodeURIComponent(token)}` : ''}`
+      `${SITE_URL}/alerts/status?state=${state}${token ? `&token=${encodeURIComponent(token)}` : ''}`,
+      303
     )
 
   if (!token || (!vote && !listingId)) return dest('invalid')

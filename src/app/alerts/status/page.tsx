@@ -96,6 +96,34 @@ const STATES = {
     title: 'Add this alert?',
     body: "Nothing has changed yet. Tap the button and we'll email you about new matches for this search too.",
   },
+  'confirm-vote-up': {
+    icon: ThumbsUp,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Was this email useful?',
+    body: "Tap the button to tell us it was. Nothing is recorded until you do.",
+  },
+  'confirm-vote-down': {
+    icon: ThumbsDown,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Did this email miss the mark?',
+    body: "Tap the button to tell us it wasn't useful. Nothing is recorded until you do.",
+  },
+  'confirm-not-relevant': {
+    icon: ThumbsDown,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Not relevant to you?',
+    body: "Tap the button to tell us this listing wasn't a good match. Nothing is recorded until you do.",
+  },
+  'confirm-email-change': {
+    icon: MailOpen,
+    tint: 'text-slate-500',
+    ring: 'bg-slate-100',
+    title: 'Use this address for your alerts?',
+    body: "Nothing has changed yet. Tap the button to send all of your ClubHanger alerts to this address.",
+  },
   unsubscribed: {
     icon: BellOff,
     tint: 'text-slate-500',
@@ -193,7 +221,8 @@ type StateKey = keyof typeof STATES
 
 // Email links that change something land on one of these first: a page whose
 // button makes the change. Email scanners open links, but don't tap buttons.
-const CONFIRM: Partial<Record<StateKey, { action: string; label: string }>> = {
+// `carry` names the other query params the button has to send on.
+const CONFIRM: Partial<Record<StateKey, { action: string; label: string; carry?: string[] }>> = {
   unsubscribe: { action: '/api/alerts/unsubscribe', label: 'Unsubscribe' },
   'match-unsubscribe': { action: '/api/match-emails/unsubscribe', label: 'Stop match emails' },
   'confirm-snooze': { action: '/api/alerts/snooze', label: 'Snooze for 30 days' },
@@ -201,8 +230,12 @@ const CONFIRM: Partial<Record<StateKey, { action: string; label: string }>> = {
   'confirm-monthly': { action: '/api/alerts/frequency?dir=monthly', label: 'Switch to monthly' },
   'confirm-daily': { action: '/api/alerts/frequency?dir=daily', label: 'Switch to daily' },
   'confirm-step': { action: '/api/alerts/frequency?dir=step', label: 'Get fewer emails' },
-  'confirm-watch': { action: '/api/alerts/digest-cross-sell', label: 'Watch this listing' },
-  'confirm-alert': { action: '/api/alerts/digest-cross-sell', label: 'Add this alert' },
+  'confirm-watch': { action: '/api/alerts/digest-cross-sell', label: 'Watch this listing', carry: ['path', 'context', 'source'] },
+  'confirm-alert': { action: '/api/alerts/digest-cross-sell', label: 'Add this alert', carry: ['path', 'context', 'source'] },
+  'confirm-vote-up': { action: '/api/alerts/digest-feedback?vote=up', label: 'Yes, it was useful' },
+  'confirm-vote-down': { action: '/api/alerts/digest-feedback?vote=down', label: 'It was not useful' },
+  'confirm-not-relevant': { action: '/api/alerts/digest-feedback', label: 'Not relevant', carry: ['listing', 'type', 'title'] },
+  'confirm-email-change': { action: '/api/alerts/confirm-email-change', label: 'Use this address' },
 }
 
 function resolveState(raw: string | string[] | undefined): StateKey {
@@ -225,16 +258,13 @@ export default async function AlertStatusPage({
   const crossSellContext = Array.isArray(rawContext) ? rawContext[0] : rawContext
   const rawCrossSellSource = params.source
   const crossSellSource = Array.isArray(rawCrossSellSource) ? rawCrossSellSource[0] : rawCrossSellSource
-  // The "add an alert" pages carry what to add; the button sends it on.
-  const addsAlert = key === 'confirm-watch' || key === 'confirm-alert'
-  const rawPath = params.path
-  const addPath = Array.isArray(rawPath) ? rawPath[0] : rawPath
   const confirmQuery = new URLSearchParams({ token: token ?? '' })
-  if (addsAlert) {
-    confirmQuery.set('path', addPath ?? '')
-    confirmQuery.set('context', crossSellContext ?? '')
-    confirmQuery.set('source', crossSellSource ?? '')
+  for (const name of confirm?.carry ?? []) {
+    const raw = params[name]
+    confirmQuery.set(name, (Array.isArray(raw) ? raw[0] : raw) ?? '')
   }
+  // What a "watch", "add alert" or "not relevant" button is about.
+  const confirmSubject = confirmQuery.get('context') || confirmQuery.get('title')
   const rawNewEmail = params.newEmail
   const emailChangedTo = Array.isArray(rawNewEmail) ? rawNewEmail[0] : rawNewEmail
 
@@ -418,8 +448,8 @@ export default async function AlertStatusPage({
                   ? `This alert is paused until ${snoozeResumeDate} — we'll pick back up automatically then, no need to come back and resume it yourself.`
                   : confirmedBody ?? body}
           </p>
-          {addsAlert && crossSellContext && (
-            <p className="mt-3 text-base font-semibold text-slate-900">{crossSellContext}</p>
+          {confirmSubject && (
+            <p className="mt-3 text-base font-semibold text-slate-900">{confirmSubject}</p>
           )}
           {confirm && token && (
             <form
@@ -436,7 +466,8 @@ export default async function AlertStatusPage({
               </button>
             </form>
           )}
-          {confirm && key !== 'match-unsubscribe' && token && (
+          {/* These two carry a token that doesn't open /alerts/manage. */}
+          {confirm && key !== 'match-unsubscribe' && key !== 'confirm-email-change' && token && (
             <p className="mt-4 text-sm text-slate-500">
               <Link
                 href={`/alerts/manage?token=${parseAlertTokens(token)[0] ?? token}`}
