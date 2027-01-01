@@ -16,11 +16,20 @@ type PendingRow = {
 // address by `requestAlertEmailChange`. `email_change_token` is stamped on
 // every row the owner has, so this moves them all in one shot. Anon can't
 // UPDATE `alerts` (RLS) — service role, same as every other alerts route.
+
+/** Opening the link only shows a page with a button, since email scanners open links too. */
 export async function GET(req: NextRequest) {
+  const token = req.nextUrl.searchParams.get('token')?.trim()
+  const qs = new URLSearchParams(token ? { state: 'confirm-email-change', token } : { state: 'invalid' })
+  return NextResponse.redirect(`${SITE_URL}/alerts/status?${qs}`)
+}
+
+/** That page's button. */
+export async function POST(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
   const dest = (state: string, extra?: Record<string, string>) => {
     const qs = new URLSearchParams({ state, ...(extra ?? {}) })
-    return NextResponse.redirect(`${SITE_URL}/alerts/status?${qs.toString()}`)
+    return NextResponse.redirect(`${SITE_URL}/alerts/status?${qs.toString()}`, 303)
   }
 
   if (!token) return dest('invalid')
