@@ -75,7 +75,8 @@ export async function publishDraft(formData: FormData) {
     .update({ status: 'published', published_listing_id: listing.id })
     .eq('id', draftId)
 
-  revalidatePath('/admin/review')
+  // The layout too: it shows how many are waiting.
+  revalidatePath('/admin', 'layout')
   revalidatePath('/partnerships')
 }
 
@@ -84,5 +85,6 @@ export async function dismissDraft(formData: FormData) {
   const admin = createAdminClient()
   const draftId = formData.get('draft_id') as string
   await admin.from('listing_drafts').update({ status: 'dismissed' }).eq('id', draftId)
-  revalidatePath('/admin/review')
+  // The layout too: it shows how many are waiting.
+  revalidatePath('/admin', 'layout')
 }

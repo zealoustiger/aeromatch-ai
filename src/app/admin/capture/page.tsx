@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import CaptureClient from '@/components/CaptureClient'
@@ -11,6 +12,7 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? '')
   .filter(Boolean)
 
 export default async function CapturePage() {
+  if (!(await getAdminEmail())) return null
   const supabase = await createServerSupabaseClient()
   const { data } = await supabase.auth.getUser()
   const email = data.user?.email?.toLowerCase()

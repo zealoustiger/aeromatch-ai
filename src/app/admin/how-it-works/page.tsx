@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import { getAdminDoc } from '@/lib/adminDocs'
 import AdminMarkdown from '@/components/AdminMarkdown'
 
@@ -8,6 +9,7 @@ export const dynamic = 'force-dynamic'
 // the step-by-step of one build cycle, including the backlog check-off step. Project-
 // specific: each project's dashboard shows its own synced doc.
 export default async function HowItWorksTab() {
+  if (!(await getAdminEmail())) return null
   const doc = await getAdminDoc('how_it_works')
   const updated = doc?.updated_at
     ? new Date(doc.updated_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
@@ -16,7 +18,7 @@ export default async function HowItWorksTab() {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-        <h2 className="text-lg font-semibold text-slate-900">How the build loop works</h2>
+        <h1 className="text-lg font-semibold text-slate-900">How the build loop works</h1>
         <span className="text-xs text-slate-400">updated {updated}</span>
       </div>
       {doc?.content ? (

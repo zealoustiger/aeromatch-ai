@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase-admin'
+import AdminSection from '@/components/AdminSection'
 
 /**
  * Live visitor analytics for the admin Daily Report — first-party data straight
@@ -166,10 +167,9 @@ export default async function VisitorAnalytics() {
 
   if (error) {
     return (
-      <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-900">Visitor analytics</h2>
-        <p className="mt-2 text-sm text-rose-600">Couldn&apos;t load visitor data: {error.message}</p>
-      </section>
+      <AdminSection title="Visitors" sub="Couldn’t load" open>
+        <p className="text-sm text-rose-600">Couldn&apos;t load visitor data: {error.message}</p>
+      </AdminSection>
     )
   }
 
@@ -193,17 +193,11 @@ export default async function VisitorAnalytics() {
   const pageRows = combined(rows, (r: Row) => r.first_path || '/', bounds)
 
   return (
-    <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <h2 className="text-lg font-semibold text-slate-900">Visitor analytics</h2>
-        <p className="text-xs text-slate-400">
-          Real visitors (bots excluded) · Pacific-day windows ·{' '}
-          <span className="font-medium text-slate-500">
-            {yesterday} yesterday ({dayBefore} prior) · {last7} last 7d ({prev7} prior)
-          </span>
-        </p>
-      </div>
-
+    <AdminSection
+      title="Visitors"
+      sub={`${yesterday} yesterday (${dayBefore} the day before), ${last7} in the last 7 days (${prev7} in the 7 before)`}
+    >
+      <p className="mb-1 text-xs text-slate-500">Real visitors, without bots. Days are in Pacific time.</p>
       <p className="mb-3 text-xs text-slate-400">
         <span className="font-medium text-slate-500">Δ d/d</span> = yesterday vs. the day before ·{' '}
         <span className="font-medium text-slate-500">Δ w/w</span> = last 7 days vs. the prior 7
@@ -216,6 +210,6 @@ export default async function VisitorAnalytics() {
       {/* Top pages */}
       <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-700">Top landing pages</h3>
       <CmpTable rows={pageRows} dim="Page" />
-    </section>
+    </AdminSection>
   )
 }

@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase-admin'
@@ -17,6 +18,7 @@ export default async function ListingSamplePage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
+  if (!(await getAdminEmail())) return null
   const sp = await searchParams
   const source = sp.source ?? ''
   const grade = (sp.grade ?? '').toUpperCase()
@@ -58,7 +60,7 @@ export default async function ListingSamplePage({
       </Link>
 
       <div>
-        <h2 className="text-lg font-semibold text-slate-900">Listing sample</h2>
+        <h1 className="text-2xl font-bold text-slate-900">Listing sample</h1>
         <p className="mt-1 text-sm text-slate-500">
           {label} — showing {rows.length} of {(count ?? 0).toLocaleString()}.
         </p>

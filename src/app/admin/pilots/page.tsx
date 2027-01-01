@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { ShieldCheck, ShieldOff } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase-admin'
@@ -15,8 +16,8 @@ interface ProfileRow {
   created_at: string | null
 }
 
-// Admin gate is enforced by src/app/admin/layout.tsx.
 export default async function VerifyPilotsPage() {
+  if (!(await getAdminEmail())) return null
   const admin = createAdminClient()
 
   const { data: profiles } = await admin
@@ -37,7 +38,7 @@ export default async function VerifyPilotsPage() {
   return (
     <section>
       <div className="mb-6">
-        <h2 className="text-lg font-semibold text-slate-900">Verify pilots</h2>
+        <h1 className="text-2xl font-bold text-slate-900">Verify pilots</h1>
         <p className="mt-1 text-sm text-slate-500">
           {rows.length} pilot profile{rows.length === 1 ? '' : 's'} (most recent {rows.length < 100 ? 'all' : '100'}).
           Verifying grants the public "Verified" badge on{' '}

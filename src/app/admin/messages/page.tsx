@@ -20,9 +20,9 @@ export default async function MissedMessagesPage() {
 
   return (
     <section>
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+      <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
         <MailWarning className="h-5 w-5 text-sky-500" /> Missed messages
-      </h2>
+      </h1>
       <p className="mb-4 mt-1 text-sm text-slate-500">
         Messages to listing owners who were never emailed about them and have not replied. Below is exactly what each
         owner would get. Nothing is sent until you press Send, and each owner can only be emailed once from here. You get a blind copy.

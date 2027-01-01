@@ -20,6 +20,18 @@ export async function submitReportFeedback(formData: FormData) {
   revalidatePath('/admin')
 }
 
+/** Mark one message from a user as handled, or as new again. Admin only. */
+export async function setFeedbackHandled(formData: FormData) {
+  await assertAdmin()
+  const id = String(formData.get('id') ?? '')
+  if (!id) return
+  const status = formData.get('handled') === 'true' ? 'resolved' : 'new'
+  const { error } = await createAdminClient().from('feedback').update({ status }).eq('id', id)
+  if (error) throw new Error(error.message)
+  // The layout too: it shows how many are waiting.
+  revalidatePath('/admin', 'layout')
+}
+
 /** Promote everything on staging to production by fast-forwarding origin/main to
  *  origin/staging (Vercel then deploys main). Fast-forward only — a diverged main
  *  fails safe. Runs git, so it only works on a local machine; on the deployed prod

@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { SITE_URL } from '@/lib/seo'
@@ -30,6 +31,7 @@ function buildBookmarklet(siteUrl: string): string {
 }
 
 export default async function BookmarkletPage() {
+  if (!(await getAdminEmail())) return null
   const supabase = await createServerSupabaseClient()
   const { data } = await supabase.auth.getUser()
   const email = data.user?.email?.toLowerCase()
@@ -49,7 +51,7 @@ export default async function BookmarkletPage() {
   const code = buildBookmarklet(SITE_URL)
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 lg:px-8">
+    <div className="max-w-2xl">
       <h1 className="text-2xl font-bold text-slate-900">Facebook capture bookmarklet</h1>
       <p className="mt-2 text-slate-500">
         Drag the button below to your browser’s bookmarks bar. Then, on any Facebook group post,

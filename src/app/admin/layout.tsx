@@ -1,7 +1,9 @@
 import Link from 'next/link'
-import { LayoutDashboard } from 'lucide-react'
+import { cookies } from 'next/headers'
 import { getAdminEmail } from '@/lib/admin-auth'
-import AdminTabs from '@/components/AdminTabs'
+import { getAdminCounts } from '@/lib/adminCounts'
+import { ADMIN_MENU_COOKIE, readMenuState } from '@/lib/adminMenu'
+import AdminShell from '@/components/AdminShell'
 
 export const metadata = { title: 'Admin', robots: { index: false } }
 export const dynamic = 'force-dynamic'
@@ -26,16 +28,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     )
   }
 
+  const [counts, cookieStore] = await Promise.all([getAdminCounts(), cookies()])
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
-          <LayoutDashboard className="h-6 w-6 text-sky-500" /> Admin
-        </h1>
-        <span className="text-xs text-slate-400">{email}</span>
-      </div>
-      <AdminTabs />
+    <AdminShell email={email} counts={counts} initialState={readMenuState(cookieStore.get(ADMIN_MENU_COOKIE)?.value)}>
       {children}
-    </div>
+    </AdminShell>
   )
 }
