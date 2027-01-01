@@ -4,23 +4,22 @@ import { snoozeAlertByToken } from '@/app/actions'
 
 export const dynamic = 'force-dynamic'
 
-// GET-only, tokenized "Snooze 30 days" link for the digest email footer —
-// mirrors `/api/alerts/frequency`'s one-click pattern, reusing the existing
-// `snoozeAlertByToken` action (also used by `UnsubscribeRecover`'s "Snooze"
-// button) so a subscriber can pause straight from the inbox with no
-// click-through to `/alerts/manage`. `token` may be a single alert's
-// `unsubscribe_token` or, from a combined-digest email, every covered
-// alert's token comma-joined (see `parseAlertTokens`) — every matching row
-// gets snoozed together.
+// "Snooze 30 days" in the alert email footers, reusing `snoozeAlertByToken`
+// (also behind `UnsubscribeRecover`'s "Snooze" button). `token` may be a single
+// alert's `unsubscribe_token` or, from a combined digest, every covered alert's
+// token comma-joined (see `parseAlertTokens`); every matching row is snoozed.
+const statusUrl = (state: string, token?: string) =>
+  `${SITE_URL}/alerts/status?state=${state}${token ? `&token=${encodeURIComponent(token)}` : ''}`
+
+/** Opening the link only shows a page with a button, since email scanners open links too. */
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim()
-  const dest = (state: string) =>
-    NextResponse.redirect(
-      `${SITE_URL}/alerts/status?state=${state}${state === 'snoozed' && token ? `&token=${encodeURIComponent(token)}` : ''}`
-    )
+  return NextResponse.redirect(token ? statusUrl('confirm-snooze', token) : statusUrl('invalid'))
+}
 
-  if (!token) return dest('invalid')
-
-  const result = await snoozeAlertByToken(token)
-  return dest(result.error ? 'invalid' : 'snoozed')
+/** That page's button. */
+export async function POST(req: NextRequest) {
+  const token = req.nextUrl.searchParams.get('token')?.trim()
+  const ok = !!token && !(await snoozeAlertByToken(token)).error
+  return NextResponse.redirect(ok ? statusUrl('snoozed', token) : statusUrl('invalid'), 303)
 }
