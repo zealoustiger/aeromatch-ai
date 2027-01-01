@@ -40,6 +40,7 @@ import { parseAvionicsFilter, fetchAvionicsMatchIds } from '@/lib/avionicsClassi
 import { partnershipEmailTitle } from '@/lib/partnershipEmailTitle'
 import { MEMBER_POOL, isMemberPost, memberCardsFirst, memberPostsFirst } from '@/lib/memberPosts'
 import { applyModelFilter, applyPartnershipAlertFilters, parsePartnershipAlertExtras, type PartnershipAlertExtras } from '@/lib/partnershipModelFilter'
+import { applySeekerAlertFilters, parseSeekerAlertExtras, type SeekerAlertExtras } from '@/lib/seekerAlertFilters'
 import { getCrossSellSuggestion } from '@/lib/alertCrossSell'
 import { dedupeDigestSectionSamples } from '@/lib/alertDigestDedupe'
 import { withShareParam } from '@/lib/shareAlertLink'
@@ -78,6 +79,8 @@ const MIN_DIGEST_INTERVAL_DAYS = intervalDaysFor('daily')
 export type AlertTarget =
   | {
       type: 'aircraft'
+      /** The page's "Price drops only" filter. */
+      dropsOnly?: boolean
       make?: string
       model?: string
       modelPattern?: string
@@ -149,7 +152,7 @@ export type AlertTarget =
        *  `countNew`/`countRecentPartnershipPriceDrops` path. */
       listingId?: string
     })
-  | {
+  | (SeekerAlertExtras & {
       type: 'seeker'
       make?: string
       model?: string
@@ -162,7 +165,7 @@ export type AlertTarget =
        *  ambiguous, so it's ignored once there's more than one code). */
       icaos?: string[]
       radius?: number
-    }
+    })
   /** Bare `/` — the site-wide capture points (footer, homepage, /about,
    *  /saved fallback, not-found) that carry no family/location filter at
    *  all. "Any new listing" = aircraft ∪ partnerships (no seekers — these
@@ -215,6 +218,7 @@ function resolveTarget(p: string, qs: string | undefined): AlertTarget | null {
       return {
         type: 'aircraft',
         make: g('make'),
+        dropsOnly: !!g('drops'),
         model,
         modelLike: g('model_like'),
         state: g('state')?.toUpperCase(),
@@ -252,6 +256,7 @@ function resolveTarget(p: string, qs: string | undefined): AlertTarget | null {
         state: g('state')?.toUpperCase(),
         icaos,
         radius: numOrUndef(g('radius')),
+        ...parseSeekerAlertExtras(params),
       }
     }
     return {
@@ -511,6 +516,8 @@ async function countNewAircraft(
   target: Extract<AlertTarget, { type: 'aircraft' }>,
   since: string
 ): Promise<number> {
+  // A "price drops only" search is served by countRecentAircraftPriceDrops alone.
+  if (target.dropsOnly) return 0
   // A deal-only alert needs the actual rows (make/year/ttaf/smoh) to run
   // through filterToGoodDeals — a head-only count can't narrow by verdict, so
   // it gets its own real (non-head) select instead of `count: 'exact', head: true`.
@@ -734,8 +741,7 @@ async function countNewSeekers(
 
   // preferred_makes is a text[] — overlap, not equality, matching the same
   // make-filter semantics getSeekers() uses for the browse page.
-  if (target.make) q = q.overlaps('preferred_makes', [target.make])
-  if (target.state) q = q.eq('state', target.state)
+  q = applySeekerAlertFilters(q, target)
   // One or many ICAOs (radius-expanded when exactly one) — mirrors
   // countNewPartnerships' icao handling below and seekersQuery.ts's own
   // getSeekers() query. Matches home_airport OR additional_airports.
@@ -756,8 +762,7 @@ async function countNewSeekers(
       .eq('status', 'active')
       .gte('created_at', since)
       .in('home_airport', icaoList)
-    if (target.make) retry = retry.overlaps('preferred_makes', [target.make])
-    if (target.state) retry = retry.eq('state', target.state)
+    retry = applySeekerAlertFilters(retry, target)
     ;({ data, error } = await retry)
   }
 
@@ -951,6 +956,7 @@ export async function fetchNewAircraftSamples(
   limit = MAX_DIGEST_SAMPLES,
   getFamilyPriceMap?: () => Promise<Map<string, number[]>>
 ): Promise<AlertDigestSample[]> {
+  if (target.dropsOnly) return []
   // A deal-only alert can't apply the DB-side `.limit(limit)` before knowing
   // which candidates are actually good deals — fetch a wider pool (still
   // bounded), narrow through filterToGoodDeals, then slice to `limit`, same
@@ -1357,8 +1363,7 @@ export async function fetchNewSeekerSamples(
     .gte('created_at', since)
     .order('created_at', { ascending: false })
 
-  if (target.make) q = q.overlaps('preferred_makes', [target.make])
-  if (target.state) q = q.eq('state', target.state)
+  q = applySeekerAlertFilters(q, target)
   const icaoList = await resolveSeekerIcaoList(target)
   if (icaoList && icaoList.length > 0) {
     const list = icaoList.join(',')
@@ -1374,8 +1379,7 @@ export async function fetchNewSeekerSamples(
       .gte('created_at', since)
       .order('created_at', { ascending: false })
       .in('home_airport', icaoList)
-    if (target.make) retry = retry.overlaps('preferred_makes', [target.make])
-    if (target.state) retry = retry.eq('state', target.state)
+    retry = applySeekerAlertFilters(retry, target)
     ;({ data, error } = await retry)
   }
 

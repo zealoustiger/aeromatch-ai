@@ -140,7 +140,16 @@ export default async function SeekingPartnershipsPage({
   const alertRadius = alertAirportCodes.length === 1 ? params.radius?.trim() : undefined
   const alertContext = [alertMake, alertModel].filter(Boolean).join(' ') || undefined
   const alertQuery = new URLSearchParams(
-    Object.entries({ make: alertMake, model: alertModel, state: alertState, airports: alertAirports, radius: alertRadius }).filter(
+    Object.entries({
+      make: alertMake,
+      model: alertModel,
+      state: alertState,
+      airports: alertAirports,
+      radius: alertRadius,
+      rating: params.rating?.trim(),
+      min_hours: params.min_hours?.trim(),
+      share_type: params.share_type?.trim(),
+    }).filter(
       ([, v]) => Boolean(v)
     ) as [string, string][]
   ).toString()
