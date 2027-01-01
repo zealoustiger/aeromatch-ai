@@ -24,6 +24,8 @@ import {
 import { getAlertDigestPreview } from '@/lib/alertMatchCounts'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { getPlaceholderPhoto, pickRealPhoto } from '@/lib/aircraftPhotos'
+import AdminPageHeader, { pickTab } from '@/components/AdminPageHeader'
+import AdminSection from '@/components/AdminSection'
 import AdminEmailPreviewCard, { type EmailStatus } from '@/components/AdminEmailPreviewCard'
 import { getAdminEmail, isListedAdmin } from '@/lib/admin-auth'
 import { EMAIL_CATALOG, type EmailCatalogEntry } from '@/lib/emailCatalog'
@@ -35,6 +37,12 @@ import { adminReplayAlertDigest } from './actions'
 
 export const metadata = { title: 'Emails', robots: { index: false } }
 export const dynamic = 'force-dynamic'
+
+const TABS = [
+  { key: 'all', label: 'All emails' },
+  { key: 'sent', label: 'Sent history' },
+  { key: 'replay', label: 'Replay a digest' },
+] as const
 
 const SITE_URL = 'https://clubhanger.com'
 
@@ -67,8 +75,6 @@ async function getStatus(entry: EmailCatalogEntry, adminEmail: string): Promise<
   return isEmailAllowed(to, entry.type) ? 'on' : 'paused'
 }
 
-const slug = (s: string) => s.toLowerCase().replace(/\s+/g, '-')
-
 function formatSentAt(iso: string | null): string {
   if (!iso) return ''
   return new Date(iso).toLocaleString('en-US', {
@@ -97,7 +103,7 @@ function SentHistory({ sent }: { sent: SentEmail[] | null }) {
     )
   if (!sent.length) return <p className="text-sm text-slate-500">Nothing in Resend&apos;s latest 100 emails.</p>
   return (
-    <div className="max-h-96 overflow-auto">
+    <div className="max-h-[70vh] overflow-auto">
       <table className="w-full text-left text-sm">
         <thead className="sticky top-0 bg-white text-xs text-slate-500">
           <tr>
@@ -160,28 +166,68 @@ async function getSamplePriceDropListing() {
   }
 }
 
-export default async function AdminEmailsPage() {
+export default async function AdminEmailsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
   // Checked here too: this page reads members' addresses, and the layout's own
   // check doesn't stop the page from running.
   const adminEmail = await getAdminEmail()
   if (!adminEmail || !isListedAdmin(adminEmail)) return null
 
-  const [aircraftPreview, partnershipPreview, priceDropListing, replayableAlerts, initialReplay, sent, funnel, statuses] =
-    await Promise.all([
-      getAlertDigestPreview('/aircraft', 3),
-      getAlertDigestPreview('/partnerships', 2),
-      getSamplePriceDropListing(),
-      listReplayableAlerts(),
-      // Render the most recently-digested alert straight away, so the page is
-      // useful without a click. `send: false` — this only builds the email.
-      // Caught, so a failed replay doesn't take the page down.
-      adminReplayAlertDigest({ send: false }).catch(() => null),
-      listSentEmails(),
-      getAlertFunnelWeeklySnapshot().catch(() => null),
-      Promise.all(
-        EMAIL_CATALOG.flatMap((g) => g.emails).map(async (e) => [e.key, await getStatus(e, adminEmail)] as const)
-      ).then((rows) => Object.fromEntries(rows) as Record<string, EmailStatus>),
-    ])
+  const tab = pickTab(TABS, (await searchParams).tab)
+  return (
+    <>
+      <AdminPageHeader
+        title="Emails"
+        lead="Every email ClubHanger can send, what went out, and a way to replay a digest."
+        path="/admin/emails"
+        tabs={TABS}
+        tab={tab}
+      />
+      <div key={tab} className="space-y-3">
+        {tab === 'all' && <AllEmails adminEmail={adminEmail} />}
+        {tab === 'sent' && <SentTab />}
+        {tab === 'replay' && <ReplayTab />}
+      </div>
+    </>
+  )
+}
+
+async function SentTab() {
+  const sent = await listSentEmails()
+  return (
+    <AdminSection title="Latest 100 emails" sub="From Resend. Open a subject to see the exact email" open>
+      <p className="mb-3 text-sm text-slate-500">
+        Emails the pause holds back are not here, and neither are sign-in links.
+      </p>
+      <SentHistory sent={sent} />
+    </AdminSection>
+  )
+}
+
+async function ReplayTab() {
+  const [alerts, initial] = await Promise.all([
+    listReplayableAlerts(),
+    // Render the most recently-digested alert straight away, so the page is
+    // useful without a click. `send: false` — this only builds the email.
+    // Caught, so a failed replay doesn't take the page down.
+    adminReplayAlertDigest({ send: false }).catch(() => null),
+  ])
+  return <AdminAlertDigestReplay alerts={alerts} initial={initial?.ok ? initial : null} />
+}
+
+async function AllEmails({ adminEmail }: { adminEmail: string }) {
+  const [aircraftPreview, partnershipPreview, priceDropListing, funnel, statuses] = await Promise.all([
+    getAlertDigestPreview('/aircraft', 3),
+    getAlertDigestPreview('/partnerships', 2),
+    getSamplePriceDropListing(),
+    getAlertFunnelWeeklySnapshot().catch(() => null),
+    Promise.all(
+      EMAIL_CATALOG.flatMap((g) => g.emails).map(async (e) => [e.key, await getStatus(e, adminEmail)] as const)
+    ).then((rows) => Object.fromEntries(rows) as Record<string, EmailStatus>),
+  ])
 
   const manageUrl = `${SITE_URL}/alerts/manage?token=preview`
   const unsubscribeUrl = `${SITE_URL}/api/alerts/unsubscribe?token=preview`
@@ -357,54 +403,37 @@ export default async function AdminEmailsPage() {
   const on = Object.values(statuses).filter((s) => s === 'on').length
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900">Emails</h2>
-        <p className="mt-1 max-w-2xl text-sm text-slate-500">
-          Every email ClubHanger can send: {`${count} kinds, ${on} on right now`}. Previews use current listings where they can,
-          and made-up people. &ldquo;Send to my inbox&rdquo; only ever goes to you.
-        </p>
-        <nav className="mt-3 flex flex-wrap gap-2 text-sm">
-          {[...EMAIL_CATALOG.map((g) => g.group), 'Sent history'].map((name) => (
-            <a
-              key={name}
-              href={`#${slug(name)}`}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700 hover:bg-slate-50"
-            >
-              {name}
-            </a>
-          ))}
-        </nav>
-      </div>
-
-      {EMAIL_CATALOG.map(({ group, emails }) => (
-        <section key={group} id={slug(group)} className="scroll-mt-20">
-          <h3 className="mb-3 text-base font-semibold text-slate-900">{group}</h3>
-          <div className="grid gap-4 lg:grid-cols-2">
-            {emails.map((e) => (
-              <AdminEmailPreviewCard
-                key={e.key}
-                name={e.key}
-                title={e.title}
-                when={e.when}
-                status={statuses[e.key]}
-                built={built[e.key] ? (/unsubscribe/i.test(built[e.key].html) ? withPostalAddress(built[e.key]) : built[e.key]) : null}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-
-      <section id="sent-history" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h3 className="text-base font-semibold text-slate-900">Sent history</h3>
-        <p className="mb-3 mt-1 text-sm text-slate-500">
-          What went out most recently, from Resend. Open a subject to see the exact email. Emails the pause holds back
-          are not here, and neither are sign-in links.
-        </p>
-        <SentHistory sent={sent} />
-      </section>
-
-      <AdminAlertDigestReplay alerts={replayableAlerts} initial={initialReplay?.ok ? initialReplay : null} />
-    </div>
+    <>
+      <p className="text-sm text-slate-500">
+        {`${count} kinds, ${on} on right now. `}Previews use current listings where they can, and made-up people.
+        &ldquo;Send to my inbox&rdquo; only ever goes to you.
+      </p>
+      {EMAIL_CATALOG.map(({ group, emails }) => {
+        const off = emails.filter((e) => statuses[e.key] !== 'on').length
+        return (
+          <AdminSection
+            key={group}
+            title={group}
+            sub={`${emails.length} ${emails.length === 1 ? 'email' : 'emails'}`}
+            badge={off ? { text: `${off} off`, tone: 'warn' } : { text: 'All on', tone: 'good' }}
+            open={off > 0}
+            flush
+          >
+            <div className="divide-y divide-slate-100">
+              {emails.map((e) => (
+                <AdminEmailPreviewCard
+                  key={e.key}
+                  name={e.key}
+                  title={e.title}
+                  when={e.when}
+                  status={statuses[e.key]}
+                  built={built[e.key] ? (/unsubscribe/i.test(built[e.key].html) ? withPostalAddress(built[e.key]) : built[e.key]) : null}
+                />
+              ))}
+            </div>
+          </AdminSection>
+        )
+      })}
+    </>
   )
 }

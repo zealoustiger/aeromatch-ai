@@ -97,15 +97,16 @@ async function getRows(): Promise<Row[] | null> {
 }
 
 export default async function ListingViewsTab() {
+  if (!(await getAdminEmail())) return null
   // The layout already gates this area; check again so the page never relies on it.
   if (!(await getAdminEmail())) return null
   const rows = await getRows()
 
   return (
     <section>
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+      <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
         <Eye className="h-5 w-5 text-sky-500" /> Listing views
-      </h2>
+      </h1>
       <p className="mb-4 mt-1 text-sm text-slate-500">
         Page views per listing, shown to admins only. Members&apos; own posts come first, then the {TOP} most viewed
         in the last 30 days. Bots, admins, visits from Oakland and people viewing their own post are not counted.

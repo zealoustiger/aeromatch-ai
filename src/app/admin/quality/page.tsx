@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { ExternalLink } from 'lucide-react'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
@@ -32,6 +33,7 @@ export default async function QualityAdminPage({
 }: {
   searchParams: Promise<SearchParams>
 }) {
+  if (!(await getAdminEmail())) return null
   const params = await searchParams
   const grade = (['A', 'B', 'C'].includes((params.grade ?? '').toUpperCase())
     ? (params.grade as string).toUpperCase()
@@ -108,7 +110,7 @@ export default async function QualityAdminPage({
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <div>
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Listing quality</h1>

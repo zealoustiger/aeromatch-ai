@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import Link from 'next/link'
 import { createAdminClient } from '@/lib/supabase-admin'
 import DraftCard from '@/components/DraftCard'
@@ -5,8 +6,8 @@ import DraftCard from '@/components/DraftCard'
 export const metadata = { title: 'Review Captures', robots: { index: false } }
 export const dynamic = 'force-dynamic'
 
-// Admin gate is enforced by src/app/admin/layout.tsx.
 export default async function ReviewPage() {
+  if (!(await getAdminEmail())) return null
   const admin = createAdminClient()
   const { data: drafts } = await admin
     .from('listing_drafts')
@@ -18,7 +19,7 @@ export default async function ReviewPage() {
     <section>
       <div className="mb-6 flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Review captured listings</h2>
+          <h1 className="text-2xl font-bold text-slate-900">Review captured listings</h1>
           <p className="mt-1 text-sm text-slate-500">
             {drafts?.length ?? 0} draft{(drafts?.length ?? 0) === 1 ? '' : 's'} waiting. Confirm the
             parsed fields, then publish to go live.

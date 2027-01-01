@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import { DollarSign } from 'lucide-react'
 import { getMonetizationTally } from '@/lib/monetizationTally'
 
@@ -5,6 +6,7 @@ export const metadata = { title: 'Revenue Signals', robots: { index: false } }
 export const dynamic = 'force-dynamic'
 
 export default async function MonetizationTallyPage() {
+  if (!(await getAdminEmail())) return null
   const snap = await getMonetizationTally()
   const updated = new Date(snap.computedAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
   const max = Math.max(1, ...snap.rows.map((r) => r.count))
@@ -12,9 +14,9 @@ export default async function MonetizationTallyPage() {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
           <DollarSign className="h-5 w-5 text-sky-500" /> Revenue Signals
-        </h2>
+        </h1>
         <span className="text-xs text-slate-400">computed {updated}</span>
       </div>
 

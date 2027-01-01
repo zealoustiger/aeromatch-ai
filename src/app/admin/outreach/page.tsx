@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import { MapPin, Plane, Mail, ExternalLink } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase-admin'
 import OutreachStatusSelect from '@/components/OutreachStatusSelect'
@@ -71,6 +72,7 @@ function confidenceLabel(c: string | null): { text: string; cls: string } {
 }
 
 export default async function OutreachTab() {
+  if (!(await getAdminEmail())) return null
   const admin = createAdminClient()
   const { data, error } = await admin
     .from('outreach_targets')
@@ -90,9 +92,9 @@ export default async function OutreachTab() {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
           <Plane className="h-5 w-5 text-sky-500" /> GTM Outreach
-        </h2>
+        </h1>
         <p className="text-xs text-slate-400">
           {targets.length} targets · {contacted} contacted ·{' '}
           {Object.entries(byAirport)

@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import { MapPin } from 'lucide-react'
 import { getBayAreaCoverageSnapshot } from '@/lib/bayAreaCoverage'
 
@@ -5,15 +6,16 @@ export const metadata = { title: 'Bay Area Coverage', robots: { index: false } }
 export const dynamic = 'force-dynamic'
 
 export default async function CoveragePage() {
+  if (!(await getAdminEmail())) return null
   const snap = await getBayAreaCoverageSnapshot()
   const updated = new Date(snap.computedAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
           <MapPin className="h-5 w-5 text-sky-500" /> Bay Area Coverage
-        </h2>
+        </h1>
         <span className="text-xs text-slate-400">computed {updated}</span>
       </div>
 

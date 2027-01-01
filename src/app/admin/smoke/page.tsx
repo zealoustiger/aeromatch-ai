@@ -1,3 +1,4 @@
+import { getAdminEmail } from '@/lib/admin-auth'
 import { CheckCircle2, XCircle, MinusCircle, Clock, Loader2, AlertTriangle } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase-admin'
 import SmokeRunner from '@/components/SmokeRunner'
@@ -61,6 +62,7 @@ function RunBadge({ status }: { status: string }) {
 }
 
 export default async function SmokePage() {
+  if (!(await getAdminEmail())) return null
   const admin = createAdminClient()
   const { data: runsData } = await admin
     .from('smoke_runs')
@@ -82,7 +84,7 @@ export default async function SmokePage() {
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Production smoke tests</h2>
+          <h1 className="text-2xl font-bold text-slate-900">Production smoke tests</h1>
           <p className="mt-1 text-sm text-slate-500">
             Runs the 5 critical flows against <span className="font-medium">clubhanger.com</span>. Each posting test
             creates a marked listing, verifies it, then deletes it. Results stream in live.
